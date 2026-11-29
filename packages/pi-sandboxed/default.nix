@@ -14,7 +14,7 @@
 # such as @rahularya01/pi-cursor. It is deliberately NOT a nix-config-wide
 # package, and is not exposed in free-tier sessions (which install no packages).
 #
-# Binary version lives in packages/pi-bin/default.nix.
+# Binary version lives in packages/bins.json.
 {
   _1password-cli,
   cacertSecure,

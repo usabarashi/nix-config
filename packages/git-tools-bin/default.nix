@@ -6,22 +6,20 @@
 #
 # Provides: git-commit-message, git-branch-name, git-branch-clean, git-secret-check
 #
-# Update workflow: update `version` and `hash` below, then deploy.
+# Version, URL, and hash live in ../bins.json. Refresh them with
+# `nix run .#update-bins -- git-tools-bin`.
 {
+  callPackage,
   lib,
   stdenvNoCC,
-  fetchurl,
 }:
 let
-  version = "20260910-032400";
-  src = fetchurl {
-    url = "https://github.com/usabarashi/git-tools/releases/download/build-${version}/git-tools-${version}-macos26-arm64.tar.gz";
-    hash = "sha256-lEnxbjzDHfgUVk4JXnZRsc5PA2jZjXEF3wzGnw3vkAE=";
-  };
+  pinned = callPackage ../bin-source.nix { } "git-tools-bin";
 in
 stdenvNoCC.mkDerivation {
   pname = "git-tools-bin";
-  inherit version src;
+  inherit (pinned) version src;
+
   dontBuild = true;
   dontStrip = true;
   installPhase = ''
@@ -36,6 +34,6 @@ stdenvNoCC.mkDerivation {
     homepage = "https://github.com/usabarashi/git-tools";
     license = lib.licenses.unfree;
     sourceProvenance = with lib.sourceTypes; [ binaryNativeCode ];
-    platforms = [ "aarch64-darwin" ];
+    inherit (pinned) platforms;
   };
 }
