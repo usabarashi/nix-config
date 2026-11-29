@@ -1,0 +1,50 @@
+{
+  "claude-code-bin": {
+    "datasource": "github-releases",
+    "depName": "anthropics/claude-code",
+    "extractVersion": "^v(?<version>.+)$",
+    "versioning": "semver",
+    "version": "2.1.319",
+    "tagPrefix": "v",
+    "urlTemplate": "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/{version}/{platform}/claude",
+    "systems": {
+      "aarch64-darwin": {
+        "platform": "darwin-arm64",
+        "url": "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/2.1.319/darwin-arm64/claude",
+        "hash": "sha256-H1NYfpLe6OCJ+jSRiKTNpk+jSs5uewyi7ieN2qPMLr0="
+      }
+    }
+  },
+  "git-tools-bin": {
+    "datasource": "github-releases",
+    "depName": "usabarashi/git-tools",
+    "extractVersion": "^build-(?<version>.+)$",
+    "versioning": "regex:^(?<major>[0-9]+)-(?<minor>[0-9]+)$",
+    "version": "20260910-032400",
+    "tagPrefix": "build-",
+    "urlTemplate": "https://github.com/usabarashi/git-tools/releases/download/build-{version}/git-tools-{version}-{platform}.tar.gz",
+    "systems": {
+      "aarch64-darwin": {
+        "platform": "macos26-arm64",
+        "url": "https://github.com/usabarashi/git-tools/releases/download/build-20260910-032400/git-tools-20260910-032400-macos26-arm64.tar.gz",
+        "hash": "sha256-lEnxbjzDHfgUVk4JXnZRsc5PA2jZjXEF3wzGnw3vkAE="
+      }
+    }
+  },
+  "pi-bin": {
+    "datasource": "github-releases",
+    "depName": "earendil-works/pi",
+    "extractVersion": "^v(?<version>.+)$",
+    "versioning": "semver",
+    "version": "1.5.0",
+    "tagPrefix": "v",
+    "urlTemplate": "https://github.com/earendil-works/pi/releases/download/v{version}/pi-{platform}.tar.gz",
+    "systems": {
+      "aarch64-darwin": {
+        "platform": "darwin-arm64",
+        "url": "https://github.com/earendil-works/pi/releases/download/v1.5.0/pi-darwin-arm64.tar.gz",
+        "hash": "sha256-qb8NgtWNKn0zf0rkFxtfyev/5CUJUnqDE2TEtlrfLN8="
+      }
+    }
+  }
+}
