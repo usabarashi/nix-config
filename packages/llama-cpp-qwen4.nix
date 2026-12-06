@@ -2,6 +2,9 @@
 # Qwen4 support (`tokenizer.ggml.pre = "qwen4"`, arch `qwen4exp`) is newer than
 # the nixpkgs pin, so this builds master at a pinned commit. Trial only: the
 # daily service keeps the nixpkgs build.
+#
+# Delete this package and the LLAMA_BIN_QWEN4 branch once nixpkgs reaches a
+# release that loads the Qwen4 GGUF.
 pkgs.llama-cpp.overrideAttrs (old: {
   version = "0.0.0-unstable-2026-12-04";
   src = pkgs.fetchFromGitHub {
