@@ -13,8 +13,11 @@ pkgs.llama-cpp.overrideAttrs (old: {
     rev = "0570c970176489f4e89d9168822e1b0516a349d0";
     hash = "sha256-rC4Xaur7f8QgjqXaDNEWDmo5Qhfp/3bDIWWbbPfgjN8=";
   };
-  # Master dropped the in-tree web UI (`tools/ui`), which nixpkgs' recipe
-  # builds with npm; the server runs fine without it.
+  # The UI source is still `tools/ui`, but master moved it out of the path
+  # nixpkgs' recipe expects (`ui/apps/chat`), and CMake then falls back to a
+  # Hugging Face asset download that the sandbox blocks. Build without the UI:
+  # the API works, but `GET /` returns 404, so SwiftBar's "Open Web UI" action
+  # opens nothing for this entry.
   npmRoot = null;
   npmDeps = null;
   npmDepsHash = null;
