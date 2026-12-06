@@ -1,6 +1,5 @@
 {
   "$schema": "https://pi.dev/schemas/settings.schema.json",
-  "enableInstallTelemetry": false,
   "enableAnalytics": false,
   "defaultProvider": "opencode-go",
   "defaultModel": "deepseek-v4.1-flash",
@@ -16,9 +15,8 @@
     "cursor/*"
   ],
   "packages": [
-    "npm:@czottmann/pi-automode@1.17.0",
     "npm:@rahularya01/pi-cursor@1.4.39",
-    "npm:pi-advisor-flow@0.14.4",
+    "npm:pi-advisor-flow@0.17.0",
     "npm:pi-goal-moonland@0.2.0"
   ]
 }
