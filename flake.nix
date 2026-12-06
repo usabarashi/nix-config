@@ -96,6 +96,12 @@
           mac14-10 = mkApplyApp "mac14-10";
         };
 
+        # llama.cpp with Qwen4 support, for the SwiftBar `Qwen4 35B` entry only
+        # (modules/shared/llm.nix). The daily models keep the nixpkgs build.
+        packages = {
+          llama-cpp-qwen4 = import ./packages/llama-cpp-qwen4.nix { inherit pkgs; };
+        };
+
         formatter = pkgs.nixfmt-tree;
 
         devShells.default = pkgs.mkShell {
