@@ -6,8 +6,7 @@ name: "Flake Checker"
 # - check-outdated: the root nixpkgs input must be less than 30 days old.
 # - check-owner: the root nixpkgs input must come from the NixOS GitHub org.
 #
-# Only `nixpkgs` is checked. `nixpkgs-libffi-fix` is deliberately pinned to
-# nixos-24.11 (see flake.nix) and would always fail check-supported/outdated.
+# Only the root `nixpkgs` input is checked.
 
 on:
   push:
