@@ -85,6 +85,29 @@
         apps = {
           mac14-9 = mkApplyApp "mac14-9";
           mac14-10 = mkApplyApp "mac14-10";
+          update-bins =
+            let
+              # writeShellApplication's output is a directory. A flake app
+              # program has to be that derivation's own output path, so a
+              # one-line script execs the wrapped binary.
+              updateBins = pkgs.writeShellApplication {
+                name = "update-bins";
+                runtimeInputs = [
+                  pkgs.curl
+                  pkgs.jq
+                  pkgs.nix
+                ];
+                text = builtins.readFile ./packages/update-bins.sh;
+              };
+            in
+            {
+              type = "app";
+              program = toString (
+                pkgs.writeShellScript "update-bins" ''
+                  exec ${updateBins}/bin/update-bins "$@"
+                ''
+              );
+            };
         };
 
         # llama.cpp with Qwen4 support, for the SwiftBar `Qwen4 35B` entry only

@@ -11,26 +11,21 @@
 # into $out/bin would leave those lookups pointing at the store bin/, which
 # holds no assets.
 #
-# Update workflow: read the current version from GitHub Releases, then update
-# `version` and `hash` (nix store prefetch-file --json <url>, or the release's
-# SHA256SUMS asset).
+# Version, URL, and hash live in ../bins.json. Refresh them with
+# `nix run .#update-bins -- pi-bin`.
 {
-  fetchurl,
+  callPackage,
   lib,
   makeWrapper,
   stdenvNoCC,
 }:
 let
-  version = "1.8.0";
-  asset = "pi-darwin-arm64.tar.gz";
-  src = fetchurl {
-    url = "https://github.com/earendil-works/pi/releases/download/v${version}/${asset}";
-    hash = "sha256-1eNPR+6lbsCq1u8aO+u3JW3DM5LK5bZC9Ro1qEQ2BMQ=";
-  };
+  pinned = callPackage ../bin-source.nix { } "pi-bin";
 in
 stdenvNoCC.mkDerivation {
   pname = "pi-bin";
-  inherit version src;
+  inherit (pinned) version src;
+
   sourceRoot = ".";
   nativeBuildInputs = [ makeWrapper ];
   dontBuild = true;
@@ -54,6 +49,6 @@ stdenvNoCC.mkDerivation {
     license = lib.licenses.mit;
     sourceProvenance = with lib.sourceTypes; [ binaryNativeCode ];
     mainProgram = "pi";
-    platforms = [ "aarch64-darwin" ];
+    inherit (pinned) platforms;
   };
 }

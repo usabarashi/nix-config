@@ -17,5 +17,20 @@
   "rebaseWhen": "behind-base-branch",
   "lockFileMaintenance": {
     "enabled": false
-  }
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)packages/bins\\.json$/"
+      ],
+      "matchStrings": [
+        "\"datasource\":\\s*\"(?<datasource>[^\"]+)\",\\s*\"depName\":\\s*\"(?<depName>[^\"]+)\",\\s*\"extractVersion\":\\s*\"(?<extractVersion>[^\"]+)\",\\s*\"versioning\":\\s*\"(?<versioning>[^\"]+)\",\\s*\"version\":\\s*\"(?<currentValue>[^\"]+)\""
+      ],
+      "datasourceTemplate": "{{{datasource}}}",
+      "depNameTemplate": "{{{depName}}}",
+      "extractVersionTemplate": "{{{extractVersion}}}",
+      "versioningTemplate": "{{{versioning}}}"
+    }
+  ]
 }

@@ -1,21 +1,19 @@
 # Claude Code native binary fetched from Google Cloud Storage, managed independently of nixpkgs.
 #
-# Update workflow: update `version` and `hash` below, then deploy.
+# Version, URL, and hash live in ../bins.json. Refresh them with
+# `nix run .#update-bins -- claude-code-bin`.
 {
-  fetchurl,
+  callPackage,
   lib,
   stdenvNoCC,
 }:
 let
-  version = "2.1.337";
-  src = fetchurl {
-    url = "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/${version}/darwin-arm64/claude";
-    hash = "sha256-dbUan27DQYZZVEeajqIJbkgxIigWcStRuzKs4e5FZX8=";
-  };
+  pinned = callPackage ../bin-source.nix { } "claude-code-bin";
 in
 stdenvNoCC.mkDerivation {
   pname = "claude-code-bin";
-  inherit version src;
+  inherit (pinned) version src;
+
   dontUnpack = true;
   dontBuild = true;
   dontStrip = true;
@@ -25,6 +23,6 @@ stdenvNoCC.mkDerivation {
     license = lib.licenses.unfree;
     sourceProvenance = with lib.sourceTypes; [ binaryNativeCode ];
     mainProgram = "claude";
-    platforms = [ "aarch64-darwin" ];
+    inherit (pinned) platforms;
   };
 }

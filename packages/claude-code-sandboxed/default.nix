@@ -1,6 +1,6 @@
 # Sandboxed Claude Code CLI wrapping the version-pinned claude-code-bin.
 #
-# Binary version lives in packages/claude-code-bin/default.nix.
+# Binary version lives in packages/bins.json.
 {
   lib,
   cacertSecure,
