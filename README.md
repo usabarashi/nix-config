@@ -79,7 +79,7 @@ CI checks this flake in two workflows:
 
 - `Flake Checker` (weekly, and on `flake.lock` / workflow changes): fails if the
   `nixpkgs` input is not on a supported branch, is older than 30 days, or is not
-  from the NixOS org. `nixpkgs-libffi-fix` is pinned on purpose and is not checked.
+  from the NixOS org.
 - `Security Scan` (weekly, and on `*.nix` / `flake.lock` changes): builds each
   host, generates an SBOM with sbomnix, uploads Grype results to Code Scanning,
   and then runs vulnxscan (vulnix + Grype + OSV) as an informational report in a

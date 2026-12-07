@@ -23,12 +23,17 @@ let
         disabledTests = (old.disabledTests or [ ]) ++ [ "test-metal-graph-optimize" ];
       });
 
+  # llama.cpp with Qwen4 support (master pin): only the SwiftBar `qwen4` entry
+  # uses it; the daily service stays on nixpkgs' llama-cpp.
+  llamaCppQwen4 = pkgs.customPackages.llama-cpp-qwen4;
+
   # Built at nix build time — store paths baked in, no TCC issues.
   # Must be executable in store (SwiftBar calls store path directly via plugin's SWITCH_TO)
   switchTo = pkgs.runCommandLocal "switch-to.sh" { } ''
     cp ${
       pkgs.replaceVars ../../config/llama-server/switch-to.sh {
         llamaServer = "${llamaCpp}/bin/llama-server";
+        llamaServerQwen4 = "${llamaCppQwen4}/bin/llama-server";
       }
     } "$out"
     chmod +x "$out"

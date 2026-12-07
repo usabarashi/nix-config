@@ -8,6 +8,7 @@ rec {
   };
   docker-compose = pkgs.callPackage ./docker-compose { };
   git-tools-bin = pkgs.callPackage ./git-tools-bin { };
+  llama-cpp-qwen4 = pkgs.callPackage ./llama-cpp-qwen4.nix { };
   pi-bin = pkgs.callPackage ./pi-bin { };
   pi-usage-otel = pkgs.callPackage ./pi-usage-otel { };
   pi-sandboxed = pkgs.callPackage ./pi-sandboxed {

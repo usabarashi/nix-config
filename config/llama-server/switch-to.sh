@@ -4,11 +4,16 @@
 set -euo pipefail
 
 LLAMA_BIN="@llamaServer@"
+# Qwen4 needs a llama.cpp newer than the nixpkgs pin (it knows the `qwen4`
+# pre-tokenizer); packages/llama-cpp-qwen4.nix builds master for the `qwen4` entry.
+LLAMA_BIN_QWEN4="@llamaServerQwen4@"
 PORT=18080
 LOG="$HOME/.cache/llama-server/llama-server.log"
-MAX_LOG_SIZE=104857600  # 100 MB
+MAX_LOG_SIZE=104857600
 WEBUI_CONFIG="$HOME/.config/llama-server/webui.json"
 WEBUI_DEFAULTS="$HOME/.config/llama-server/webui-defaults.json"
+BATCH=4096
+UBATCH=1024
 
 # Generate WebUI config with a system message.
 #
@@ -38,7 +43,6 @@ import json, os
 defaults_path = os.environ['WEBUI_DEFAULTS_PATH']
 runtime_path = os.environ['WEBUI_CONFIG_PATH']
 
-# Start with defaults from repo-managed symlink
 if os.path.exists(defaults_path):
     with open(defaults_path) as f:
         cfg = json.load(f)
@@ -54,7 +58,6 @@ if os.path.exists(runtime_path):
         if k not in cfg:
             cfg[k] = v
 
-# Set systemMessage (always wins)
 cfg['systemMessage'] = os.environ['WEBUI_SYSTEM_MESSAGE']
 
 with open(runtime_path, 'w') as f:
@@ -63,9 +66,6 @@ with open(runtime_path, 'w') as f:
 " && [ -f "$WEBUI_CONFIG" ]
 }
 
-# ------- helpers -------
-
-# Rotate log if it exceeds MAX_LOG_SIZE
 rotate_log() {
     if [ -f "$LOG" ] && [ "$(stat -f%z "$LOG" 2>/dev/null || echo 0)" -gt "$MAX_LOG_SIZE" ]; then
         mv "$LOG" "$LOG.old"
@@ -73,19 +73,15 @@ rotate_log() {
     fi
 }
 
-# Kill any process listening on our port (graceful SIGTERM first)
 kill_server() {
     local pids
     pids=$(lsof -t -i :$PORT 2>/dev/null || true)
     if [ -n "$pids" ]; then
-        # Graceful termination first
         kill -TERM $pids 2>/dev/null || true
-        # Wait up to 10s for the port to be released
         for i in $(seq 1 10); do
             lsof -t -i :$PORT >/dev/null 2>&1 || return 0
             sleep 1
         done
-        # Force kill if still hanging
         pids=$(lsof -t -i :$PORT 2>/dev/null || true)
         [ -n "$pids" ] && kill -9 $pids 2>/dev/null || true
         sleep 1
@@ -127,7 +123,6 @@ warmup_server() {
     return 1
 }
 
-# Start model by HuggingFace repo (auto-download)
 start_model() {
     local hf_repo=$1
     local alias=$2
@@ -145,17 +140,16 @@ start_model() {
         --alias "$alias" \
         "$@" \
         -ngl 99 --flash-attn on \
+        -b "$BATCH" -ub "$UBATCH" \
         --cache-type-k q4_0 --cache-type-v q4_0 \
         --cache-reuse 0 --cache-ram 0 \
         --slot-save-path "$HOME/.cache/llama-server-slots" \
-        -b 4096 -ub 1024 \
         --jinja \
         --host 127.0.0.1 --port $PORT \
         --webui-config-file "$WEBUI_CONFIG" \
         >> "$LOG" 2>&1 &
 }
 
-# Start model from local GGUF file (no HuggingFace download)
 start_model_local() {
     local model_file=$1
     local alias=$2
@@ -177,27 +171,24 @@ start_model_local() {
         --alias "$alias" \
         "$@" \
         -ngl 99 --flash-attn on \
+        -b "$BATCH" -ub "$UBATCH" \
         --cache-type-k q4_0 --cache-type-v q4_0 \
         --cache-reuse 0 --cache-ram 0 \
         --slot-save-path "$HOME/.cache/llama-server-slots" \
-        -b 4096 -ub 1024 \
         --jinja \
         --host 127.0.0.1 --port $PORT \
         --webui-config-file "$WEBUI_CONFIG" \
         >> "$LOG" 2>&1 &
 }
 
-# ------- dispatch -------
 # SwiftBar passes parameters as param1=xxx, param2=yyy, etc.
 first_param=${1:-}
 first_param=${first_param#param1=}
-# System message for the generated WebUI config. Empty means the default date
-# line; the plamo-* case replaces it with the translation settings.
 SYSTEM_MESSAGE=""
 # Bolt is excluded from the coding agent on purpose: `-rea off` and
 # `conversational_mode` cap replies to a sentence or two, and its 64k context is
 # smaller than the agent sessions this repo typically runs. Pick it by hand.
-case "${first_param:-qwen}" in
+case "${first_param:-qwen4}" in
     bolt)
         # Nemotron 3.5 Bolt E4B (Gemma-4-E4B based, Q4_K_M, 6.2 GB).
         # VOICE ONLY: Open WebUI Voice Mode. Do not use it from a coding agent.
@@ -215,24 +206,34 @@ case "${first_param:-qwen}" in
             --webui-mcp-proxy
         warmup_server
         ;;
-    qwen)
-        # Qwen3.6-35B-A3B MoE, ~3.5B active: fast enough to drive a session
-        # interactively, and it keeps 4 slots so the Web UI and an agent can run
-        # at once. Numbers below were measured on mac14-9 (M2 Pro, 32 GB):
-        # decode 28-52 tok/s, prefill 290-420 tok/s.
+    qwen4)
+        # Qwen4-35B-A3B Uncensored (Q4_K_M, 36 GB). Abliterated weights from
+        # OpenUncensored; other repos with this name are re-quants.
         #
-        # n-max 3 over 2: two 5-run medians put 3 slightly ahead on both a
-        # verbatim-code rewrite and a 2.3k-token prompt (+2.6% and +4.5%, i.e.
-        # close to noise), and it is also the upstream default.
+        # 36 GB fits in 32 GB because llama.cpp keeps the 20B n-gram table as a
+        # CPU/disk tensor instead of part of the GPU working set.
+        #
+        # Sampling is the model card's with thinking off. Naming reasoning_effort
+        # here would merge into every request and clash with a client that
+        # turns thinking on (the template raises on effort=off + thinking on).
+        #
+        # 131072 is the largest context that keeps decode speed on this machine;
+        # 262144 loads but collapses. One slot because the KV pool is shared, so
+        # a second concurrent long request would fail rather than wait.
+        #
+        # ngram-simple speeds up replies that repeat the prompt; free-form
+        # replies are unaffected.
+        LLAMA_BIN="$LLAMA_BIN_QWEN4"
+        UBATCH=512
         kill_server
-        rm -f "$HOME/.cache/llama-server-slots"/*
         start_model \
-            "unsloth/Qwen3.6-35B-A3B-MTP-GGUF:UD-IQ4_NL" \
-            "qwen3.6-35b-a3b" \
-            -c 65536 \
-            --spec-type draft-mtp --spec-draft-n-max 3 \
-            --temp 0.6 --top-p 0.85 --top-k 30 --min-p 0.1 \
-            -rea off \
+            "OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF:Q4_K_M" \
+            "qwen4-35b-a3b-uncensored" \
+            -c 131072 \
+            --parallel 1 \
+            --spec-type ngram-simple \
+            --temp 0.7 --top-p 0.8 --top-k 20 --presence-penalty 1.5 \
+            --chat-template-kwargs '{"enable_thinking":false}' \
             --no-mmproj \
             --tools read_file \
             --webui-mcp-proxy
@@ -244,11 +245,10 @@ case "${first_param:-qwen}" in
         #
         # The upstream chat template rejects any request that carries tools (and
         # documents), and the llama.cpp Web UI attaches its built-in tools
-        # (get_datetime / get_info) to every chat, which made every Web UI
-        # request fail with "Tool calls and documents are not supported". Hence
-        # plamo-chat-template.jinja: the same template with tools ignored
-        # instead of fatal (repo-managed, deployed next to webui-defaults.json).
-        # Actual tool calls in a request are still rejected.
+        # (get_datetime / get_info) to every chat. Hence plamo-chat-template.jinja:
+        # the same template with tools ignored instead of fatal (repo-managed,
+        # deployed next to webui-defaults.json). Actual tool calls in a request
+        # are still rejected.
         #
         # The direction is a switch parameter because the template reads
         # `target_lang` from the first system message, and that is also what

@@ -24,13 +24,6 @@
       url = "github:oraios/serena";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # Pinned pre-apple-libffi nixpkgs: google-cloud-sdk's python3 is relinked
-    # against this libffi in lib/overlays.nix to work around
-    # https://github.com/NixOS/nixpkgs/issues/541367 (libffi trampoline dylib
-    # aborts on macOS 27). Deliberately does not follow the main nixpkgs.
-    nixpkgs-libffi-fix = {
-      url = "github:nixos/nixpkgs/nixos-24.11";
-    };
   };
 
   outputs =
@@ -39,7 +32,6 @@
       nix-darwin,
       home-manager,
       flake-utils,
-      nixpkgs-libffi-fix,
       ...
     }:
     let
@@ -51,7 +43,6 @@
         inherit
           nix-darwin
           home-manager
-          nixpkgs-libffi-fix
           ;
       };
 
@@ -117,6 +108,12 @@
                 ''
               );
             };
+        };
+
+        # llama.cpp with Qwen4 support, for the SwiftBar `Qwen4 35B` entry only
+        # (modules/shared/llm.nix). The daily models keep the nixpkgs build.
+        packages = {
+          llama-cpp-qwen4 = import ./packages/llama-cpp-qwen4.nix { inherit pkgs; };
         };
 
         formatter = pkgs.nixfmt-tree;
