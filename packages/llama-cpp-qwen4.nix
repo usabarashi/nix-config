@@ -12,23 +12,11 @@ pkgs.llama-cpp.overrideAttrs (old: {
     rev = "0570c970176489f4e89d9168822e1b0516a349d0";
     hash = "sha256-rC4Xaur7f8QgjqXaDNEWDmo5Qhfp/3bDIWWbbPfgjN8=";
   };
-  # The UI source is still `tools/ui`, but master moved it out of the path
-  # nixpkgs' recipe expects (`ui/apps/chat`), and CMake then falls back to a
-  # Hugging Face asset download that the sandbox blocks. Build without the UI:
-  # the API works, but `GET /` returns 404, so SwiftBar's "Open Web UI" action
-  # opens nothing for this entry.
-  npmRoot = null;
-  npmDeps = null;
-  npmDepsHash = null;
+  # The chat UI's lock file differs from nixpkgs' pin, so its hash does too.
+  # Regenerate from the pinned source:
+  #   prefetch-npm-deps ui/apps/chat/package-lock.json
+  npmDepsHash = "sha256-ogXf1Ay3TnCLbkMcXVHdZhxL3PzJdlMT+RyXpcy/Qrw=";
   # The newer tree renamed the python tests nixpkgs disables
   # (test-conversion-fp8, test-kv-cache-scales) and they need torch.
   doCheck = false;
-  preConfigure = "";
-  nativeBuildInputs = builtins.filter (
-    p:
-    !(builtins.elem p [
-      pkgs.nodejs_latest
-      pkgs.npmHooks.npmConfigHook
-    ])
-  ) old.nativeBuildInputs;
 })

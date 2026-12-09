@@ -11,6 +11,7 @@ rec {
   llama-cpp-qwen4 = pkgs.callPackage ./llama-cpp-qwen4.nix { };
   pi-bin = pkgs.callPackage ./pi-bin { };
   pi-usage-otel = pkgs.callPackage ./pi-usage-otel { };
+  web-search-mcp = pkgs.callPackage ./web-search-mcp { };
   pi-sandboxed = pkgs.callPackage ./pi-sandboxed {
     inherit
       pi-bin

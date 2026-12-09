@@ -25,6 +25,19 @@ let
 
   llamaCppQwen4 = pkgs.customPackages.llama-cpp-qwen4;
 
+  # Spawned by llama-server as a stdio MCP server, so the built-in Web UI can
+  # search the web. Search goes through DuckDuckGo's HTML endpoint, which needs
+  # no key; read_page is the fallback when a snippet is not enough.
+  webSearchMcp = pkgs.customPackages.web-search-mcp;
+  llamaMcpConfig = pkgs.writeText "llama-mcp.json" (
+    builtins.toJSON {
+      mcpServers.websearch = {
+        command = "${webSearchMcp}/bin/web-search-mcp";
+        timeout_ms = 30000;
+      };
+    }
+  );
+
   # Built at nix build time — store paths baked in, no TCC issues.
   # Must be executable in store (SwiftBar calls store path directly via plugin's SWITCH_TO)
   switchTo = pkgs.runCommandLocal "switch-to.sh" { } ''
@@ -72,6 +85,9 @@ in
       # rejects with raise_exception (see the file header).
       ".config/llama-server/plamo-chat-template.jinja" = {
         source = ../../config/llama-server/plamo-chat-template.jinja;
+      };
+      ".config/llama-server/mcp.json" = {
+        source = llamaMcpConfig;
       };
       ".config/llama-server/switch-to.sh" = {
         source = switchTo;

@@ -318,7 +318,8 @@ case "${first_param:-qwen4}" in
             --chat-template-kwargs '{"enable_thinking":false}' \
             --no-mmproj \
             --tools read_file \
-            --webui-mcp-proxy
+            --webui-mcp-proxy \
+            --mcp-servers-config "$HOME/.config/llama-server/mcp.json"
         warmup_server
         ;;
     plamo-en | plamo-ja | plamo-ja-easy)
