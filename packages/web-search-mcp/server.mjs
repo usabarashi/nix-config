@@ -2,22 +2,31 @@
 // Stdio MCP server for web search, spawned by llama-server
 // (--mcp-servers-config). Node builtins only.
 //
-// Search scrapes DuckDuckGo's HTML endpoint, so it breaks when that markup
-// changes. The model supplies a query, not a destination: every request goes to
-// that one origin, and redirects are refused rather than followed.
+// Tavily is used when a key resolves; DuckDuckGo and Bing are scraped
+// otherwise. All three are fixed origins, the model supplies only a query, and
+// redirects are refused.
 
 import { createInterface } from "node:readline";
+import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
-// The child runs with the server's privileges, so responses are capped by bytes
-// actually read, not by what the page claims.
+// The child runs with the server's privileges, so the cap counts bytes read.
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 20000;
-const SEARCH_ORIGIN = "https://html.duckduckgo.com";
+const DDG_ORIGIN = "https://html.duckduckgo.com";
+const BING_ORIGIN = "https://www.bing.com";
+const TAVILY_URL = "https://api.tavily.com/search";
+// Holds a command to run, never the key itself.
+const KEY_CMD_FILE = ".config/llama-server/tavily-key-cmd";
+const KEYCHAIN_SERVICE = "tavily";
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 const SUPPORTED_PROTOCOLS = ["2024-11-05"];
 
-const deps = { fetch: (...a) => globalThis.fetch(...a) };
+const deps = {
+  fetch: (...a) => globalThis.fetch(...a),
+  run: (file, args) => execFileSync(file, args, { encoding: "utf8", timeout: 5000 }),
+};
 
 const TOOLS = [
   {
@@ -72,8 +81,7 @@ async function readCapped(res) {
   return new TextDecoder("utf-8", { fatal: false }).decode(Buffer.concat(chunks));
 }
 
-async function fetchSearchHtml(query) {
-  const url = `${SEARCH_ORIGIN}/html/?q=${encodeURIComponent(query)}`;
+async function fetchSearchHtml(url) {
   const res = await deps.fetch(url, {
     headers: { "user-agent": UA, accept: "text/html,application/xhtml+xml" },
     redirect: "manual",
@@ -87,7 +95,7 @@ async function fetchSearchHtml(query) {
     await res.body?.cancel();
     throw new Error(`${res.status} ${res.statusText} for ${url}`);
   }
-  return await readCapped(res);
+  return { html: await readCapped(res), status: res.status };
 }
 
 function realUrl(href) {
@@ -96,24 +104,130 @@ function realUrl(href) {
   return m ? decodeURIComponent(m[1]) : h;
 }
 
-export async function search({ query, max_results = 8 }) {
-  if (typeof query !== "string" || query.trim() === "") throw new Error("query is required");
-  const html = await fetchSearchHtml(query);
+function parseDuckDuckGo(html) {
   const linkRe = /<a[^>]+class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g;
   const snippetRe = /<a[^>]+class="result__snippet"[^>]*>([\s\S]*?)<\/a>/g;
   const links = [...html.matchAll(linkRe)];
   const snippets = [...html.matchAll(snippetRe)];
-  const limit = Math.min(Math.max(Number(max_results) || 8, 1), 20);
-  const out = links.slice(0, limit).map((m, i) => {
-    const title = inlineText(m[2]);
-    const url = realUrl(m[1]);
-    const snippet = snippets[i] ? inlineText(snippets[i][1]) : "";
-    return `${i + 1}. ${title}\n   ${url}${snippet ? `\n   ${snippet}` : ""}`;
-  });
-  if (out.length === 0) {
-    return "No results parsed. The search backend may have changed its markup.";
+  return links.map((m, i) => ({
+    title: inlineText(m[2]),
+    url: realUrl(m[1]),
+    snippet: snippets[i] ? inlineText(snippets[i][1]) : "",
+  }));
+}
+
+// Bing wraps every hit in a redirect: ...&u=a1<base64url of the target>.
+function bingUrl(href) {
+  const m = href.match(/[?&]u=a1([^&]+)/);
+  if (!m) return href;
+  const b64 = m[1].replace(/-/g, "+").replace(/_/g, "/");
+  try {
+    return Buffer.from(b64, "base64").toString("utf8");
+  } catch {
+    return href;
   }
-  return out.join("\n\n");
+}
+
+function parseBing(html) {
+  return html
+    .split(/<li class="b_algo"/)
+    .slice(1)
+    .map((block) => {
+      const link = block.match(/<h2[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/);
+      if (!link) return null;
+      const para = block.match(/<p[^>]*>([\s\S]*?)<\/p>/);
+      return {
+        title: inlineText(link[2]),
+        url: bingUrl(decode(link[1])),
+        snippet: para ? inlineText(para[1]) : "",
+      };
+    })
+    .filter(Boolean);
+}
+
+// Resolved per call; never stored in the repo, in Nix, or in a plain file.
+function tavilyKey() {
+  const direct = (process.env.TAVILY_API_KEY ?? "").trim();
+  if (direct) return direct;
+
+  const fromEnv = (process.env.TAVILY_KEY_CMD ?? "").trim();
+  if (fromEnv) return runKeyCommand(fromEnv);
+
+  try {
+    const fromFile = readFileSync(`${process.env.HOME ?? ""}/${KEY_CMD_FILE}`, "utf8").trim();
+    if (fromFile) return runKeyCommand(fromFile);
+  } catch {
+  }
+
+  try {
+    return deps.run("/usr/bin/security", ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"]).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function runKeyCommand(command) {
+  const out = deps.run("/bin/sh", ["-c", command]).trim();
+  return out || null;
+}
+
+async function searchTavily(query, limit, key) {
+  const res = await deps.fetch(TAVILY_URL, {
+    method: "POST",
+    headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+    body: JSON.stringify({ query, max_results: limit, search_depth: "basic" }),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
+  const text = await readCapped(res);
+  if (!res.ok) throw new Error(`tavily ${res.status}: ${text.slice(0, 200)}`);
+  const data = JSON.parse(text);
+  return (data.results ?? []).map((r) => ({ title: r.title ?? "", url: r.url ?? "", snippet: r.content ?? "" }));
+}
+
+export async function search({ query, max_results = 8 }) {
+  if (typeof query !== "string" || query.trim() === "") throw new Error("query is required");
+  const limit = Math.min(Math.max(Number(max_results) || 8, 1), 20);
+  const q = encodeURIComponent(query);
+  const key = tavilyKey();
+  const errors = [];
+
+  if (key) {
+    try {
+      const items = await searchTavily(query, limit, key);
+      if (items.length > 0) return formatResults(items, limit);
+    } catch (err) {
+      errors.push(err.message);
+    }
+  }
+
+  const duck = await fetchSearchHtml(`${DDG_ORIGIN}/html/?q=${q}`);
+  let items = parseDuckDuckGo(duck.html);
+  let status = duck.status;
+  let backend = "duckduckgo";
+
+  // A throttled DuckDuckGo answers 202 with a bot check, so fall through.
+  if (items.length === 0) {
+    const bing = await fetchSearchHtml(`${BING_ORIGIN}/search?q=${q}`);
+    const bingItems = parseBing(bing.html);
+    if (bingItems.length > 0) {
+      items = bingItems;
+      status = bing.status;
+      backend = "bing";
+    }
+  }
+
+  if (items.length === 0) {
+    const cause = errors.length > 0 ? `; tavily: ${errors[0]}` : "";
+    return `No results parsed (last HTTP ${status}${cause}). The backends may be challenging this client or may have changed their markup; retry later.`;
+  }
+  return formatResults(items, limit);
+}
+
+function formatResults(items, limit) {
+  return items
+    .slice(0, limit)
+    .map((r, i) => `${i + 1}. ${r.title}\n   ${r.url}${r.snippet ? `\n   ${r.snippet}` : ""}`)
+    .join("\n\n");
 }
 
 // Echoing the request would advertise versions this server does not implement.

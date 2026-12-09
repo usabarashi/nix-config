@@ -1,0 +1,54 @@
+--- a/ui/apps/chat/src/lib/services/chat.service.ts
++++ b/ui/apps/chat/src/lib/services/chat.service.ts
+@@ -1199,6 +1199,51 @@
+ 			options.model
+ 		);
+ 
++		// Settings live in localStorage and the server config is adopted only on a
++		// first visit, so a stored date is stale. Only the first line is touched,
++		// and only when it is one of the two exact sentences below; a prompt with
++		// its own date wins, and the translation profile is skipped.
++		{
++			const now = new Date();
++			const pad = (n: number) => String(n).padStart(2, '0');
++			const dateLine =
++				`Today is ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ` +
++				`(local time ${pad(now.getHours())}:${pad(now.getMinutes())}). Treat this as the current date and time.`;
++			const shapes = [
++				/^Today is \d{4}-\d{2}-\d{2} \(local time \d{2}:\d{2}\)\. Treat this as the current date and time\.(?=\n|$)/,
++				/^Today is \d{4}-\d{2}-\d{2}\. The current time is approximately \d{2}:\d{2}\. Treat this as the current date and time for all references\.(?=\n|$)/
++			];
++			const anyDate = /Today is \d{4}-\d{2}-\d{2}/;
++			const systemIndex = normalizedMessages.findIndex((msg) => msg.role === 'system');
++
++			if (systemIndex === -1) {
++				normalizedMessages.unshift({ role: 'system' as ChatRole, content: dateLine });
++			} else if (typeof normalizedMessages[systemIndex].content === 'string') {
++				const original = normalizedMessages[systemIndex].content as string;
++
++				if (!original.startsWith('[plamo-translate]')) {
++					const matched = shapes.find((shape) => shape.test(original));
++					let updated = original;
++
++					if (matched) {
++						const candidate = original.replace(matched, dateLine);
++
++						// Another date in the same prompt outranks ours.
++						// Keep the indentation and text after the stale sentence.
++						updated = anyDate.test(candidate.replace(dateLine, ''))
++							? original.replace(matched, '').replace(/^\n+/, '')
++							: candidate;
++					} else if (!anyDate.test(original)) {
++						updated = original.trim() ? `${original}\n\n${dateLine}` : dateLine;
++					}
++
++					if (updated !== original) {
++						normalizedMessages[systemIndex] = { ...normalizedMessages[systemIndex], content: updated };
++					}
++				}
++			}
++		}
++
+ 		// Filter out image attachments if the model doesn't support vision
+ 		if (options.model && !modelsStore.props.modelSupportsVision(options.model)) {
+ 			normalizedMessages.forEach((msg) => {
