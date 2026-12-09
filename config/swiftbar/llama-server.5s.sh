@@ -83,7 +83,6 @@ if is_running; then
 
     if [ -n "$ALIAS" ]; then
         case "$ALIAS" in
-            *bolt*) DISPLAY="BOLT E4B" ; MEM="~7 GB" ;;
              *qwen4*-iq3s*) DISPLAY="QWEN4 35B" ; MEM="~16 GB" ;;
             *plamo*-en) DISPLAY="PLAMO 8B → EN" ; MEM="~8 GB" ;;
             *plamo*-ja-easy) DISPLAY="PLAMO 8B → EASY JA" ; MEM="~8 GB" ;;
@@ -108,9 +107,8 @@ if is_running; then
     # Gray out the currently active model. The PLaMo direction is part of the
     # alias, so only the active direction is grayed out and the other one stays
     # selectable.
-    qwen4_gray="" ; plamo_en_gray="" ; plamo_ja_gray="" ; plamo_easy_gray="" ; bolt_gray=""
+    qwen4_gray="" ; plamo_en_gray="" ; plamo_ja_gray="" ; plamo_easy_gray=""
     case "$ALIAS" in
-        *bolt*)         bolt_gray="color=gray" ;;
         *qwen4*-iq3s*)  qwen4_gray="color=gray" ;;
         *plamo*-en)     plamo_en_gray="color=gray" ;;
         *plamo*-ja-easy) plamo_easy_gray="color=gray" ;;
@@ -120,7 +118,6 @@ if is_running; then
     echo "Switch to PLaMo 8B → English | bash=$SWITCH_TO param1=plamo-en terminal=false refresh=5s ${plamo_en_gray}"
     echo "Switch to PLaMo 8B → 日本語 | bash=$SWITCH_TO param1=plamo-ja terminal=false refresh=5s ${plamo_ja_gray}"
     echo "Switch to PLaMo 8B → やさしい日本語 | bash=$SWITCH_TO param1=plamo-ja-easy terminal=false refresh=5s ${plamo_easy_gray}"
-    echo "Switch to Bolt E4B | bash=$SWITCH_TO param1=bolt terminal=false refresh=5s ${bolt_gray}"
     echo "Stop | bash=$SWITCH_TO param1=stopped terminal=false refresh=5s"
 
 elif is_transitioning; then
@@ -139,7 +136,6 @@ elif is_transitioning; then
     echo "Start PLaMo 8B → English | bash=$SWITCH_TO param1=plamo-en terminal=false refresh=5s $all"
     echo "Start PLaMo 8B → 日本語 | bash=$SWITCH_TO param1=plamo-ja terminal=false refresh=5s $all"
     echo "Start PLaMo 8B → やさしい日本語 | bash=$SWITCH_TO param1=plamo-ja-easy terminal=false refresh=5s $all"
-    echo "Start Bolt E4B | bash=$SWITCH_TO param1=bolt terminal=false refresh=5s $all"
     echo "Stop | bash=$SWITCH_TO param1=stopped terminal=false refresh=5s $stop_all"
 
 else
@@ -151,7 +147,6 @@ else
     echo "Start PLaMo 8B → English | bash=$SWITCH_TO param1=plamo-en terminal=false refresh=5s"
     echo "Start PLaMo 8B → 日本語 | bash=$SWITCH_TO param1=plamo-ja terminal=false refresh=5s"
     echo "Start PLaMo 8B → やさしい日本語 | bash=$SWITCH_TO param1=plamo-ja-easy terminal=false refresh=5s"
-    echo "Start Bolt E4B | bash=$SWITCH_TO param1=bolt terminal=false refresh=5s"
     all="color=gray"
     echo "Open Web UI | href=http://127.0.0.1:${PORT} $all"
 fi

@@ -300,27 +300,7 @@ start_model_local() {
 first_param=${1:-}
 first_param=${first_param#param1=}
 SYSTEM_MESSAGE=""
-# Bolt is excluded from the coding agent on purpose: `-rea off` and
-# `conversational_mode` cap replies to a sentence or two, and its 64k context is
-# smaller than the agent sessions this repo typically runs. Pick it by hand.
 case "${first_param:-qwen4}" in
-    bolt)
-        # Nemotron 3.5 Bolt E4B (Gemma-4-E4B based, Q4_K_M, 6.2 GB).
-        # VOICE ONLY: Open WebUI Voice Mode. Do not use it from a coding agent.
-        #   -rea off              keeps TTFT low by disabling thinking
-        #   --chat-template-kwargs forces speech-length replies (1-2 sentences)
-        start_model \
-            "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB" \
-            "nemotron-bolt-e4b" \
-            --hf-file "Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf" \
-            -c 65536 \
-            --temp 1.0 --top-p 0.95 \
-            -rea off \
-            --chat-template-kwargs '{"conversational_mode":true}' \
-            --tools read_file \
-            --webui-mcp-proxy
-        warmup_server
-        ;;
     qwen4)
         # Qwen4-35B-A3B GSQ-RCO IQ3_S. `draft-mtp` uses the blk.40 head inside
         # the model file, not a second model; ngram-simple drafts nothing for
