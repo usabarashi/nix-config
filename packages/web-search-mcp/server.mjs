@@ -1,26 +1,22 @@
 #!/usr/bin/env node
-// Minimal stdio MCP server for web search, spawned by llama-server
-// (--mcp-servers-config) and by any other MCP client that speaks line-delimited
-// JSON-RPC on stdio. No dependencies: Node builtins plus global fetch.
+// Stdio MCP server for web search, spawned by llama-server
+// (--mcp-servers-config). Node builtins only.
 //
-// Search goes through DuckDuckGo's HTML endpoint, which needs no key. It is a
-// scrape, so it can break when the markup changes. The model supplies a query,
-// not a destination: every request goes to that one origin, and redirects are
-// refused rather than followed.
+// Search scrapes DuckDuckGo's HTML endpoint, so it breaks when that markup
+// changes. The model supplies a query, not a destination: every request goes to
+// that one origin, and redirects are refused rather than followed.
 
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 
-// The model's query is untrusted input, and the child runs with the server's
-// privileges, so the response is capped by bytes rather than by what the page
-// claims to be.
+// The child runs with the server's privileges, so responses are capped by bytes
+// actually read, not by what the page claims.
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 20000;
 const SEARCH_ORIGIN = "https://html.duckduckgo.com";
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 const SUPPORTED_PROTOCOLS = ["2024-11-05"];
 
-// Injected in tests; the default is the real implementation.
 const deps = { fetch: (...a) => globalThis.fetch(...a) };
 
 const TOOLS = [
@@ -48,8 +44,7 @@ function decode(text) {
     .replace(/&([a-z#0-9]+);/gi, (m, name) => ENTITIES[name] ?? m);
 }
 
-// Titles and snippets sit inside a single anchor, so joining their inline tags
-// with a space would split words that the markup only styled.
+// Anchors style words with inline tags; joining those with a space would split them.
 function inlineText(html) {
   return decode(html.replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
 }
@@ -121,8 +116,7 @@ export async function search({ query, max_results = 8 }) {
   return out.join("\n\n");
 }
 
-// Echoing whatever the client asks for would advertise protocol versions this
-// server does not implement.
+// Echoing the request would advertise versions this server does not implement.
 export function negotiateVersion(requested) {
   return SUPPORTED_PROTOCOLS.includes(requested) ? requested : SUPPORTED_PROTOCOLS[0];
 }
@@ -186,7 +180,6 @@ export function serve(input = process.stdin, output = process.stdout) {
   return rl;
 }
 
-// Tests swap the network for stubs; the real process never calls this.
 export function __setDeps(overrides) {
   Object.assign(deps, overrides);
 }

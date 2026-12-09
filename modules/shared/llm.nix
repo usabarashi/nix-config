@@ -25,9 +25,7 @@ let
 
   llamaCppQwen4 = pkgs.customPackages.llama-cpp-qwen4;
 
-  # Spawned by llama-server as a stdio MCP server, so the built-in Web UI can
-  # search the web. Search goes through DuckDuckGo's HTML endpoint, which needs
-  # no key; read_page is the fallback when a snippet is not enough.
+  # Search MCP for the built-in Web UI; needs no API key.
   webSearchMcp = pkgs.customPackages.web-search-mcp;
   llamaMcpConfig = pkgs.writeText "llama-mcp.json" (
     builtins.toJSON {

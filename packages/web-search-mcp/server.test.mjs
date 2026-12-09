@@ -1,5 +1,5 @@
-// Deterministic tests for the web-search MCP server: no network.
 // Run with: node --test packages/web-search-mcp/server.test.mjs
+// Deterministic: fetch is injected, so nothing leaves the process.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
@@ -18,8 +18,7 @@ function response(body, { status = 200, headers = {} } = {}) {
   };
 }
 
-// Streams chunks one at a time so the byte cap is crossed cumulatively, and
-// records whether the reader cancelled the body.
+// One chunk per pull, so the byte cap is crossed cumulatively; records cancel().
 function streamOf(chunks, onCancel) {
   let i = 0;
   return new ReadableStream({
@@ -73,9 +72,8 @@ test("caps the body by bytes when content-length understates it", async () => {
     fetch: async () => ({
       status: 200,
       ok: true,
-      headers: new Headers({ "content-length": "1024" }), // understated
-      // More chunks than the cap needs, so the reader cancels a stream that is
-      // still open rather than one that already ran out.
+      headers: new Headers({ "content-length": "1024" }),
+      // More chunks than the cap needs, so the reader cancels an open stream.
       body: streamOf(Array.from({ length: 8 }, (_, i) => `${i}`.repeat(MIB)), () => {
         cancelled = true;
       }),
@@ -104,7 +102,7 @@ test("rejects the cap by a single byte", async () => {
     fetch: async () => ({
       status: 200,
       ok: true,
-      headers: new Headers({ "content-length": "1024" }), // understated
+      headers: new Headers({ "content-length": "1024" }),
       body: streamOf([`${"x".repeat(4 * MIB)}y`]),
     }),
   });

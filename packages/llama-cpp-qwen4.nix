@@ -12,8 +12,7 @@ pkgs.llama-cpp.overrideAttrs (old: {
     rev = "0570c970176489f4e89d9168822e1b0516a349d0";
     hash = "sha256-rC4Xaur7f8QgjqXaDNEWDmo5Qhfp/3bDIWWbbPfgjN8=";
   };
-  # The chat UI's lock file differs from nixpkgs' pin, so its hash does too.
-  # Regenerate from the pinned source:
+  # The UI lock differs from nixpkgs' pin:
   #   prefetch-npm-deps ui/apps/chat/package-lock.json
   npmDepsHash = "sha256-ogXf1Ay3TnCLbkMcXVHdZhxL3PzJdlMT+RyXpcy/Qrw=";
   # The newer tree renamed the python tests nixpkgs disables
