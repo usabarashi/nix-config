@@ -23,8 +23,6 @@ let
         disabledTests = (old.disabledTests or [ ]) ++ [ "test-metal-graph-optimize" ];
       });
 
-  # llama.cpp with Qwen4 support (master pin): only the SwiftBar `qwen4` entry
-  # uses it; the daily service stays on nixpkgs' llama-cpp.
   llamaCppQwen4 = pkgs.customPackages.llama-cpp-qwen4;
 
   # Built at nix build time — store paths baked in, no TCC issues.

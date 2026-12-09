@@ -84,11 +84,6 @@ See `config/nix-extra/*.example` for templates.
 ## Operational Notes
 
 - Build requires `--impure` flag for environment variable access
-- Qwen4: Qwen4-35B-A3B runs under a pinned llama.cpp master
-  (`packages/llama-cpp-qwen4.nix`; the nixpkgs pin predates Qwen4) via the
-  SwiftBar `Qwen4 35B` entry; the other models keep the nixpkgs build. The
-  model (OpenUncensored Qwen4 Q4_K_M, ~36 GB) is downloaded on the first
-  switch.
 - Weekly maintenance runs automatically via launchd (configured in `modules/darwin/nix-maintenance.nix`):
   home-manager generation cleanup (00:00) -> nix store GC (00:30) -> nix store optimise (01:00)
 - If manual `nix-store --gc` fails with "Operation not permitted", run from
