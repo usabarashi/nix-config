@@ -2,19 +2,16 @@
 // Stdio MCP server for web search, spawned by llama-server
 // (--mcp-servers-config). Node builtins only.
 //
-// Search prefers the Tavily API when a key is configured, and otherwise scrapes
-// DuckDuckGo and Bing. All three are fixed origins: the model supplies a query,
-// not a destination, and redirects are refused rather than followed. The
-// scrapes are the fallback because providers challenge or change markup without
-// notice; Tavily is the reliable path when a key is available.
+// Tavily is used when a key resolves; DuckDuckGo and Bing are scraped
+// otherwise. All three are fixed origins, the model supplies only a query, and
+// redirects are refused.
 
 import { createInterface } from "node:readline";
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
-// The child runs with the server's privileges, so responses are capped by bytes
-// actually read, not by what the page claims.
+// The child runs with the server's privileges, so the cap counts bytes read.
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 20000;
 const DDG_ORIGIN = "https://html.duckduckgo.com";
@@ -148,10 +145,7 @@ function parseBing(html) {
     .filter(Boolean);
 }
 
-// The key is resolved per call and never stored in this repo, in Nix, or in a
-// plain file. Order: environment, a command from the environment, a command from
-// ~/.config (so 1Password's `op read` needs no service environment), then the
-// login Keychain.
+// Resolved per call; never stored in the repo, in Nix, or in a plain file.
 function tavilyKey() {
   const direct = (process.env.TAVILY_API_KEY ?? "").trim();
   if (direct) return direct;
@@ -163,7 +157,6 @@ function tavilyKey() {
     const fromFile = readFileSync(`${process.env.HOME ?? ""}/${KEY_CMD_FILE}`, "utf8").trim();
     if (fromFile) return runKeyCommand(fromFile);
   } catch {
-    // no command file: fall through to the Keychain
   }
 
   try {
@@ -212,8 +205,7 @@ export async function search({ query, max_results = 8 }) {
   let status = duck.status;
   let backend = "duckduckgo";
 
-  // DuckDuckGo answers 202 with a bot check instead of results when it throttles
-  // a client; fall through to the second origin rather than reporting nothing.
+  // A throttled DuckDuckGo answers 202 with a bot check, so fall through.
   if (items.length === 0) {
     const bing = await fetchSearchHtml(`${BING_ORIGIN}/search?q=${q}`);
     const bingItems = parseBing(bing.html);

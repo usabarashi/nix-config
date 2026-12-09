@@ -12,9 +12,8 @@ pkgs.llama-cpp.overrideAttrs (old: {
     rev = "0570c970176489f4e89d9168822e1b0516a349d0";
     hash = "sha256-rC4Xaur7f8QgjqXaDNEWDmo5Qhfp/3bDIWWbbPfgjN8=";
   };
-  # The UI keeps its system message in localStorage and adopts the server config
-  # only on a first visit, so a date written at server start goes stale. The
-  # patch recomputes it when the request is built.
+  # The UI's system message comes from localStorage, so a date written at server
+  # start goes stale; the patch recomputes it per request.
   patches = (old.patches or [ ]) ++ [ ./llama-cpp-qwen4-ui-date.patch ];
   # The UI lock differs from nixpkgs' pin:
   #   prefetch-npm-deps ui/apps/chat/package-lock.json

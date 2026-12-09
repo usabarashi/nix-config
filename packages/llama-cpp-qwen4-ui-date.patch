@@ -1,27 +1,19 @@
 --- a/ui/apps/chat/src/lib/services/chat.service.ts
 +++ b/ui/apps/chat/src/lib/services/chat.service.ts
-@@ -1199,6 +1199,60 @@
+@@ -1199,6 +1199,51 @@
  			options.model
  		);
  
-+		// The date has to be current when the request goes out: the UI persists
-+		// settings in localStorage and adopts the server config only on a first
-+		// visit, so a stored date is stale. Only the two whole-line sentence
-+		// shapes this app and the server config produce are touched, on a
-+		// request-only copy, and the text around them is kept byte for byte. A
-+		// prompt that states another date (a simulation, a fixed scenario) wins:
-+		// this app's stale sentence is dropped rather than refreshed, so the
-+		// prompt never carries two dates.
++		// Settings live in localStorage and the server config is adopted only on a
++		// first visit, so a stored date is stale. Only the first line is touched,
++		// and only when it is one of the two exact sentences below; a prompt with
++		// its own date wins, and the translation profile is skipped.
 +		{
 +			const now = new Date();
 +			const pad = (n: number) => String(n).padStart(2, '0');
 +			const dateLine =
 +				`Today is ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ` +
 +				`(local time ${pad(now.getHours())}:${pad(now.getMinutes())}). Treat this as the current date and time.`;
-+			// Whole lines only: a line that starts with this sentence and then
-+			// carries more text is someone else's instruction, not a stale date.
-+			// Only the first line, and only an exact sentence: both producers put
-+			// the date there, and a quoted example further down must not change.
 +			const shapes = [
 +				/^Today is \d{4}-\d{2}-\d{2} \(local time \d{2}:\d{2}\)\. Treat this as the current date and time\.(?=\n|$)/,
 +				/^Today is \d{4}-\d{2}-\d{2}\. The current time is approximately \d{2}:\d{2}\. Treat this as the current date and time for all references\.(?=\n|$)/
@@ -41,9 +33,8 @@
 +					if (matched) {
 +						const candidate = original.replace(matched, dateLine);
 +
-+						// A different date in the same prompt outranks this app's sentence.
-+						// Drop the stale sentence but keep the indentation and text
-+						// that follow it; only the blank lines it leaves are removed.
++						// Another date in the same prompt outranks ours.
++						// Keep the indentation and text after the stale sentence.
 +						updated = anyDate.test(candidate.replace(dateLine, ''))
 +							? original.replace(matched, '').replace(/^\n+/, '')
 +							: candidate;

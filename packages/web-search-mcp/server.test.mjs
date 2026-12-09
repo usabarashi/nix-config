@@ -1,5 +1,4 @@
 // Run with: node --test packages/web-search-mcp/server.test.mjs
-// Deterministic: fetch is injected, so nothing leaves the process.
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
