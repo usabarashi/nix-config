@@ -4,15 +4,24 @@
 // JSON-RPC on stdio. No dependencies: Node builtins plus global fetch.
 //
 // Search goes through DuckDuckGo's HTML endpoint, which needs no key. It is a
-// scrape, so it can break when the markup changes; read_page is the fallback
-// when a snippet is not enough.
+// scrape, so it can break when the markup changes. The model supplies a query,
+// not a destination: every request goes to that one origin, and redirects are
+// refused rather than followed.
 
 import { createInterface } from "node:readline";
-import { randomUUID } from "node:crypto";
+import { pathToFileURL } from "node:url";
 
-const PROTOCOL_VERSION = "2024-11-05";
+// The model's query is untrusted input, and the child runs with the server's
+// privileges, so the response is capped by bytes rather than by what the page
+// claims to be.
+const MAX_BODY_BYTES = 4 * 1024 * 1024;
+const FETCH_TIMEOUT_MS = 20000;
+const SEARCH_ORIGIN = "https://html.duckduckgo.com";
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
-const MAX_PAGE_CHARS = 20000;
+const SUPPORTED_PROTOCOLS = ["2024-11-05"];
+
+// Injected in tests; the default is the real implementation.
+const deps = { fetch: (...a) => globalThis.fetch(...a) };
 
 const TOOLS = [
   {
@@ -28,22 +37,9 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
-  {
-    name: "read_page",
-    description: "Fetch a web page and return its readable text.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        url: { type: "string", description: "Absolute http(s) URL" },
-        max_chars: { type: "integer", minimum: 200, maximum: MAX_PAGE_CHARS, description: "Truncate to this many characters" },
-      },
-      required: ["url"],
-      additionalProperties: false,
-    },
-  },
 ];
 
-const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", "#39": "'" };
+const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 
 function decode(text) {
   return text
@@ -52,36 +48,51 @@ function decode(text) {
     .replace(/&([a-z#0-9]+);/gi, (m, name) => ENTITIES[name] ?? m);
 }
 
-function stripTags(html) {
-  return decode(
-    html
-      .replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
-      .replace(/<br\s*\/?>/gi, "\n")
-      .replace(/<\/(p|div|li|tr|h[1-6])>/gi, "\n")
-      .replace(/<[^>]+>/g, " "),
-  )
-    .replace(/[ \t\u00a0]+/g, " ")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
-
 // Titles and snippets sit inside a single anchor, so joining their inline tags
 // with a space would split words that the markup only styled.
 function inlineText(html) {
-  return decode(html.replace(/<[^>]+>/g, ""))
-    .replace(/\s+/g, " ")
-    .trim();
+  return decode(html.replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
 }
 
-async function fetchText(url, init = {}) {
-  const res = await fetch(url, {
-    ...init,
-    headers: { "user-agent": UA, accept: "text/html,application/xhtml+xml", ...(init.headers ?? {}) },
-    redirect: "follow",
-    signal: AbortSignal.timeout(20000),
+async function readCapped(res) {
+  const declared = Number(res.headers.get("content-length") ?? "0");
+  if (declared > MAX_BODY_BYTES) {
+    await res.body?.cancel();
+    throw new Error(`response too large (${declared} bytes, limit ${MAX_BODY_BYTES})`);
+  }
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_BODY_BYTES) {
+      await reader.cancel();
+      throw new Error(`response too large (limit ${MAX_BODY_BYTES} bytes)`);
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return new TextDecoder("utf-8", { fatal: false }).decode(Buffer.concat(chunks));
+}
+
+async function fetchSearchHtml(query) {
+  const url = `${SEARCH_ORIGIN}/html/?q=${encodeURIComponent(query)}`;
+  const res = await deps.fetch(url, {
+    headers: { "user-agent": UA, accept: "text/html,application/xhtml+xml" },
+    redirect: "manual",
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${url}`);
-  return await res.text();
+  if (res.status >= 300 && res.status < 400) {
+    await res.body?.cancel();
+    throw new Error(`${res.status} redirect refused (the search origin moved)`);
+  }
+  if (!res.ok) {
+    await res.body?.cancel();
+    throw new Error(`${res.status} ${res.statusText} for ${url}`);
+  }
+  return await readCapped(res);
 }
 
 function realUrl(href) {
@@ -90,86 +101,96 @@ function realUrl(href) {
   return m ? decodeURIComponent(m[1]) : h;
 }
 
-async function search({ query, max_results = 8 }) {
-  const html = await fetchText(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`);
+export async function search({ query, max_results = 8 }) {
+  if (typeof query !== "string" || query.trim() === "") throw new Error("query is required");
+  const html = await fetchSearchHtml(query);
   const linkRe = /<a[^>]+class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g;
   const snippetRe = /<a[^>]+class="result__snippet"[^>]*>([\s\S]*?)<\/a>/g;
   const links = [...html.matchAll(linkRe)];
   const snippets = [...html.matchAll(snippetRe)];
-  const out = links.slice(0, max_results).map((m, i) => {
+  const limit = Math.min(Math.max(Number(max_results) || 8, 1), 20);
+  const out = links.slice(0, limit).map((m, i) => {
     const title = inlineText(m[2]);
     const url = realUrl(m[1]);
     const snippet = snippets[i] ? inlineText(snippets[i][1]) : "";
     return `${i + 1}. ${title}\n   ${url}${snippet ? `\n   ${snippet}` : ""}`;
   });
   if (out.length === 0) {
-    return "No results parsed. The search backend may have changed its markup; try read_page on a known URL.";
+    return "No results parsed. The search backend may have changed its markup.";
   }
   return out.join("\n\n");
 }
 
-async function readPage({ url, max_chars = 8000 }) {
-  const u = new URL(url);
-  if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("only http(s) URLs are supported");
-  const text = stripTags(await fetchText(u.href));
-  const cap = Math.min(max_chars, MAX_PAGE_CHARS);
-  return text.length > cap ? `${text.slice(0, cap)}\n\n[truncated at ${cap} characters]` : text;
+// Echoing whatever the client asks for would advertise protocol versions this
+// server does not implement.
+export function negotiateVersion(requested) {
+  return SUPPORTED_PROTOCOLS.includes(requested) ? requested : SUPPORTED_PROTOCOLS[0];
 }
 
-const HANDLERS = { search, read_page: readPage };
-
-function reply(id, result) {
-  process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`);
+function makeWriter(out) {
+  const send = (payload) => out.write(`${JSON.stringify(payload)}\n`);
+  return {
+    reply: (id, result) => send({ jsonrpc: "2.0", id, result }),
+    fail: (id, code, message) => send({ jsonrpc: "2.0", id, error: { code, message } }),
+  };
 }
 
-function fail(id, code, message) {
-  process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } })}\n`);
-}
-
-async function handle(msg) {
+async function handle(msg, w) {
   const { id, method, params } = msg;
   if (id === undefined) return; // notification
 
   switch (method) {
     case "initialize":
-      return reply(id, {
-        protocolVersion: params?.protocolVersion ?? PROTOCOL_VERSION,
+      return w.reply(id, {
+        protocolVersion: negotiateVersion(params?.protocolVersion),
         capabilities: { tools: {} },
-        serverInfo: { name: "web-search", version: "1.0.0" },
+        serverInfo: { name: "web-search", version: "1.2.0" },
       });
     case "ping":
-      return reply(id, {});
+      return w.reply(id, {});
     case "tools/list":
-      return reply(id, { tools: TOOLS });
+      return w.reply(id, { tools: TOOLS });
     case "tools/call": {
       const name = params?.name;
-      const handler = HANDLERS[name];
-      if (!handler) return fail(id, -32602, `unknown tool: ${name}`);
+      if (name !== "search") return w.fail(id, -32602, `unknown tool: ${name}`);
       try {
-        const text = await handler(params?.arguments ?? {});
-        return reply(id, { content: [{ type: "text", text }] });
+        const text = await search(params?.arguments ?? {});
+        return w.reply(id, { content: [{ type: "text", text }] });
       } catch (err) {
-        return reply(id, { content: [{ type: "text", text: `error: ${err.message}` }], isError: true });
+        return w.reply(id, { content: [{ type: "text", text: `error: ${err.message}` }], isError: true });
       }
     }
     default:
-      return fail(id, -32601, `method not found: ${method}`);
+      return w.fail(id, -32601, `method not found: ${method}`);
   }
 }
 
-const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
-rl.on("line", async (line) => {
-  const trimmed = line.trim();
-  if (!trimmed) return;
-  let msg;
-  try {
-    msg = JSON.parse(trimmed);
-  } catch {
-    return fail(null, -32700, "parse error");
-  }
-  try {
-    await handle(msg);
-  } catch (err) {
-    fail(msg?.id ?? null, -32603, err.message);
-  }
-});
+export function serve(input = process.stdin, output = process.stdout) {
+  const w = makeWriter(output);
+  const rl = createInterface({ input, crlfDelay: Infinity });
+  rl.on("line", async (line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let msg;
+    try {
+      msg = JSON.parse(trimmed);
+    } catch {
+      return w.fail(null, -32700, "parse error");
+    }
+    try {
+      await handle(msg, w);
+    } catch (err) {
+      w.fail(msg?.id ?? null, -32603, err.message);
+    }
+  });
+  return rl;
+}
+
+// Tests swap the network for stubs; the real process never calls this.
+export function __setDeps(overrides) {
+  Object.assign(deps, overrides);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  serve();
+}
