@@ -25,6 +25,17 @@ let
 
   llamaCppQwen4 = pkgs.customPackages.llama-cpp-qwen4;
 
+  # Search MCP for the built-in Web UI; needs no API key.
+  webSearchMcp = pkgs.customPackages.web-search-mcp;
+  llamaMcpConfig = pkgs.writeText "llama-mcp.json" (
+    builtins.toJSON {
+      mcpServers.websearch = {
+        command = "${webSearchMcp}/bin/web-search-mcp";
+        timeout_ms = 30000;
+      };
+    }
+  );
+
   # Built at nix build time — store paths baked in, no TCC issues.
   # Must be executable in store (SwiftBar calls store path directly via plugin's SWITCH_TO)
   switchTo = pkgs.runCommandLocal "switch-to.sh" { } ''
@@ -72,6 +83,9 @@ in
       # rejects with raise_exception (see the file header).
       ".config/llama-server/plamo-chat-template.jinja" = {
         source = ../../config/llama-server/plamo-chat-template.jinja;
+      };
+      ".config/llama-server/mcp.json" = {
+        source = llamaMcpConfig;
       };
       ".config/llama-server/switch-to.sh" = {
         source = switchTo;
