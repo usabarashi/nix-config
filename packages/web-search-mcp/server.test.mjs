@@ -1,9 +1,21 @@
 // Run with: node --test packages/web-search-mcp/server.test.mjs
 // Deterministic: fetch is injected, so nothing leaves the process.
-import { test } from "node:test";
+import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
 import { search, negotiateVersion, __setDeps, serve } from "./server.mjs";
+
+// No test may reach the real key store: the machine may have a Tavily key in
+// the Keychain, and that alone changes which backend runs.
+beforeEach(() => {
+  delete process.env.TAVILY_API_KEY;
+  delete process.env.TAVILY_KEY_CMD;
+  __setDeps({
+    run: () => {
+      throw new Error("no key configured in tests");
+    },
+  });
+});
 
 const ORIGIN = "https://html.duckduckgo.com";
 const MIB = 1024 * 1024;
@@ -128,6 +140,130 @@ test("caps a body whose content-length is already over the limit", async () => {
 test("rejects an empty query without calling the network", async () => {
   __setDeps({ fetch: async () => assert.fail("must not fetch") });
   await assert.rejects(() => search({ query: "  " }), /query is required/);
+});
+
+test("uses Tavily when a key is configured", async () => {
+  const seen = [];
+  process.env.TAVILY_API_KEY = "tvly-test";
+  __setDeps({
+    fetch: async (url, init) => {
+      seen.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+      return response(
+        JSON.stringify({ results: [{ title: "Tavily hit", url: "https://example.org/t", content: "from tavily" }] }),
+      );
+    },
+  });
+  try {
+    const out = await search({ query: "x", max_results: 2 });
+    assert.match(out, /Tavily hit/);
+    assert.match(out, /https:\/\/example\.org\/t/);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].url, "https://api.tavily.com/search");
+    assert.equal(seen[0].headers.authorization, "Bearer tvly-test");
+    assert.equal(seen[0].body.search_depth, "basic");
+  } finally {
+    delete process.env.TAVILY_API_KEY;
+  }
+});
+
+test("reads the key from a command without a plaintext file", async () => {
+  const runs = [];
+  __setDeps({
+    run: (file, args) => {
+      runs.push([file, args]);
+      return "tvly-from-op\n";
+    },
+    fetch: async (url, init) => {
+      assert.equal(init.headers.authorization, "Bearer tvly-from-op");
+      return response(JSON.stringify({ results: [{ title: "hit", url: "https://example.org/", content: "c" }] }));
+    },
+  });
+  process.env.TAVILY_KEY_CMD = "op read op://Private/Tavily/api-key";
+  try {
+    await search({ query: "x" });
+    assert.deepEqual(runs[0], ["/bin/sh", ["-c", "op read op://Private/Tavily/api-key"]]);
+  } finally {
+    delete process.env.TAVILY_KEY_CMD;
+  }
+});
+
+test("reads the key from the Keychain when no command is configured", async () => {
+  const runs = [];
+  __setDeps({
+    run: (file, args) => {
+      runs.push([file, args]);
+      return "tvly-keychain";
+    },
+    fetch: async (url, init) => {
+      assert.equal(init.headers.authorization, "Bearer tvly-keychain");
+      return response(JSON.stringify({ results: [{ title: "k", url: "https://example.org/", content: "c" }] }));
+    },
+  });
+  await search({ query: "x" });
+  assert.deepEqual(runs[0], ["/usr/bin/security", ["find-generic-password", "-s", "tavily", "-w"]]);
+});
+
+test("uses the scrapes when no key source resolves", async () => {
+  const runs = [];
+  __setDeps({
+    run: () => {
+      runs.push(1);
+      throw new Error("not found");
+    },
+    fetch: async () => response(RESULTS),
+  });
+  const out = await search({ query: "x", max_results: 1 });
+  assert.match(out, /Example Title/);
+  assert.equal(runs.length, 1);
+});
+
+test("falls back to the scrapes when Tavily fails", async () => {
+  process.env.TAVILY_API_KEY = "tvly-test";
+  __setDeps({
+    fetch: async (url) =>
+      url === "https://api.tavily.com/search"
+        ? response("upstream sad", { status: 503 })
+        : response(RESULTS),
+  });
+  try {
+    const out = await search({ query: "x", max_results: 2 });
+    assert.match(out, /Example Title/);
+  } finally {
+    delete process.env.TAVILY_API_KEY;
+  }
+});
+
+test("reports both failures when neither backend returns results", async () => {
+  const seen = [];
+  __setDeps({
+    fetch: async (url) => {
+      seen.push(new URL(url).origin);
+      return response("<html>anomaly</html>", { status: 202 });
+    },
+  });
+  const out = await search({ query: "x" });
+  assert.match(out, /HTTP 202/);
+  assert.match(out, /The backends may be/);
+  assert.deepEqual(seen, ["https://html.duckduckgo.com", "https://www.bing.com"]);
+});
+
+test("falls back to Bing and decodes its redirect", async () => {
+  const target = "https://example.org/bing-hit";
+  const b64 = Buffer.from(target).toString("base64").replace(/\+/g, "-").replace(/\//g, "_");
+  const bingHtml = [
+    '<li class="b_algo"><h2><a href="https://www.bing.com/ck/a?x=1&amp;u=a1' + b64 + '">Bing <b>Title</b></a></h2>',
+    '<p>A bing snippet</p></li>',
+  ].join("");
+  __setDeps({
+    fetch: async (url) =>
+      new URL(url).origin === "https://html.duckduckgo.com"
+        ? response("", { status: 202 })
+        : response(bingHtml),
+  });
+  const out = await search({ query: "x", max_results: 2 });
+  assert.match(out, /1\. Bing Title/);
+  assert.match(out, new RegExp(target.replace(/[.*+?^\${}()|[\]\\]/g, "\\$&")));
+  assert.match(out, /A bing snippet/);
 });
 
 test("parses DuckDuckGo results and unwraps the redirect", async () => {
