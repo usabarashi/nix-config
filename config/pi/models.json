@@ -8,8 +8,8 @@
       "apiKey": "llamacpp-local",
       "models": [
         {
-          "id": "qwen4-35b-a3b-uncensored",
-          "name": "Qwen4 35B-A3B Uncensored Q4_K_M (local)",
+          "id": "qwen4-35b-a3b-iq3s-mtp",
+          "name": "Qwen4 35B-A3B IQ3_S + MTP (local)",
           "reasoning": true,
           "input": ["text"],
           "contextWindow": 131072,

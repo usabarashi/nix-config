@@ -1,11 +1,10 @@
 #!/bin/bash
-# Start/stop llama-server with the specified model.
-# Called by SwiftBar plugin. Expands @llamaServer@ at build time.
+# Expands @llamaServer@ / @llamaServerQwen4@ at build time.
 set -euo pipefail
 
 LLAMA_BIN="@llamaServer@"
 # Qwen4 needs a llama.cpp newer than the nixpkgs pin (it knows the `qwen4`
-# pre-tokenizer); packages/llama-cpp-qwen4.nix builds master for the `qwen4` entry.
+# pre-tokenizer); packages/llama-cpp-qwen4.nix builds master for the Qwen4 profiles.
 LLAMA_BIN_QWEN4="@llamaServerQwen4@"
 PORT=18080
 LOG="$HOME/.cache/llama-server/llama-server.log"
@@ -15,18 +14,9 @@ WEBUI_DEFAULTS="$HOME/.config/llama-server/webui-defaults.json"
 BATCH=4096
 UBATCH=1024
 
-# Generate WebUI config with a system message.
-#
-# By default the system message is today's date, so a chat model knows the
-# current date and doesn't anchor to its training cutoff. Translation models
-# pass their own message instead (see the plamo-* case): PLaMo 3 Translate
-# reads its settings from the first system message, and a date line there
-# would be consumed as translation `context` instead.
-#
-# Merges defaults from webui-defaults.json (symlink, repo-managed) with any
-# existing runtime webui.json (user/MCP settings), sets the system message, and
-# writes the result to webui.json (regular file, writable). The message travels
-# through the environment so embedded newlines survive.
+# The default system message is today's date so a chat model does not anchor to
+# its training cutoff. Translation models pass their own (see the plamo-* case):
+# PLaMo reads the first system message as translation `context`.
 webui_config() {
     local system_message=${1:-}
     if [ -z "$system_message" ]; then
@@ -88,38 +78,148 @@ kill_server() {
     fi
 }
 
+# Two files, pinned to ISTA-DASLab revision 5ad37d0645bfce69cab202c1077fad1243e25bed.
+# Install once and verify the hashes here, not on every start:
+#   00001 weights 16613949728 bytes  4177fa7433d4f4d98a079d2520ae85316151ed883b2a2f2fd1ab05d18c2d73c6
+#   00002 n-gram  21760487616 bytes  537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e
+#   mkdir -p "$MODEL_DIR" && cd "$MODEL_DIR"
+#   hf download ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF \
+#     --revision 5ad37d0645bfce69cab202c1077fad1243e25bed \
+#     --include "Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00001-of-00002.gguf" "ngram/*Q8_0*" --local-dir .
+#   mv ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf \
+#     Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00002-of-00002.gguf
+#   shasum -a 256 Qwen4-35B-A3B-GSQ-RCO-IQ3_S-0000*.gguf   # compare with the two above
+MODEL_DIR="$HOME/.cache/llama-server/models/Qwen4-35B-A3B-GSQ-RCO-IQ3_S"
 WARMUP_MARKER="/tmp/llama-server-warmup.${UID}"
 
 # Warmup: pre-compile Metal pipelines and fault model pages into memory
+# lsof has no timeout flag, so the caller's timer bounds it.
+# Status: 0 = pid on stdout, 1 = no listener, 2 = inconclusive.
+listener_pid() {
+    local timeout=$1
+    local tmp pid watchdog rc
+    tmp=$(mktemp "${TMPDIR:-/tmp}/llama-port.XXXXXX")
+    ( lsof -tiTCP:$PORT -sTCP:LISTEN >"$tmp" 2>/dev/null ) & pid=$!
+    ( sleep "$timeout"; kill -TERM "$pid" 2>/dev/null ) & watchdog=$!
+    rc=0
+    wait "$pid" 2>/dev/null || rc=$?
+    kill -TERM "$watchdog" 2>/dev/null || true
+    wait "$watchdog" 2>/dev/null || true
+    head -1 "$tmp"
+    rm -f "$tmp"
+    if [ "$rc" -eq 143 ]; then
+        return 2
+    fi
+    if [ "$rc" -eq 0 ]; then
+        return 0
+    fi
+    if [ "$rc" -eq 1 ]; then
+        return 1
+    fi
+    return 2
+}
+
 warmup_server() {
-    local pid
+    local pid="" found="" lookup_rc=0
+    local deadline=$((SECONDS + 300))
+    local remaining probe_cap lookup_cap warmed_pid=""
     echo "$(date) warmup: waiting for server..." >> "$LOG"
-    for i in $(seq 1 120); do
-        pid=$(lsof -tiTCP:$PORT -sTCP:LISTEN 2>/dev/null || true)
-        if [ -n "$pid" ]; then
+    # A bound port is not readiness: llama.cpp listens before it can serve a
+    # chat request and answers 503 until the model is loaded.
+    while :; do
+        remaining=$((deadline - SECONDS))
+        if [ "$remaining" -lt 1 ]; then
+            break
+        fi
+        lookup_cap=2
+        if [ "$remaining" -lt 2 ]; then
+            lookup_cap=1
+        fi
+        lookup_rc=0
+        found=$(listener_pid "$lookup_cap") || lookup_rc=$?
+        if [ "$lookup_rc" -eq 0 ]; then
+            pid="$found"
+        fi
+        remaining=$((deadline - SECONDS))
+        if [ "$remaining" -lt 1 ]; then
+            break
+        fi
+        probe_cap=2
+        if [ "$remaining" -lt 2 ]; then
+            probe_cap=1
+        fi
+        if [ "$lookup_rc" -eq 0 ] && [ -n "$pid" ] && curl -fsS --max-time "$probe_cap" -o /dev/null "http://127.0.0.1:$PORT/health" 2>/dev/null; then
+            break
+        fi
+        if [ $((deadline - SECONDS)) -lt 1 ]; then
             break
         fi
         sleep 1
     done
-    if [ -z "$pid" ]; then
-        echo "$(date) warmup: timeout waiting for server" >> "$LOG"
+    remaining=$((deadline - SECONDS))
+    if [ "$remaining" -lt 1 ]; then
+        echo "$(date) warmup: timeout waiting for server (budget spent)" >> "$LOG"
         return 1
     fi
-    local warmed_pid=""
+    if [ -z "$pid" ]; then
+        echo "$(date) warmup: timeout waiting for server (no listener)" >> "$LOG"
+        return 1
+    fi
     read -r warmed_pid < "$WARMUP_MARKER" 2>/dev/null || true
     if [ "${warmed_pid:-}" = "$pid" ]; then
         echo "$(date) warmup: already warmed (pid $pid)" >> "$LOG"
         return 0
     fi
-    echo "$(date) warmup: sending request (pid $pid)..." >> "$LOG"
-    if curl --fail -sS --max-time 300 -H "Content-Type: application/json" \
+    if [ "$remaining" -lt 7 ]; then
+        echo "$(date) warmup: skipped, ${remaining}s left after readiness (pid $pid)" >> "$LOG"
+        return 0
+    fi
+    chat_cap=$((remaining - 5))
+    echo "$(date) warmup: sending request (pid $pid, cap ${chat_cap}s, ${remaining}s left)..." >> "$LOG"
+    if curl --fail -sS --max-time "$chat_cap" -H "Content-Type: application/json" \
         -d '{"messages":[{"role":"system","content":"You are a helpful assistant."},{"role":"user","content":"Hello"}],"max_tokens":256,"temperature":0}' \
         "http://127.0.0.1:$PORT/v1/chat/completions" >/dev/null 2>&1; then
         printf "%s\n" "$pid" > "$WARMUP_MARKER"
         echo "$(date) warmup: done" >> "$LOG"
         return 0
     fi
-    echo "$(date) warmup: failed" >> "$LOG"
+    remaining=$((deadline - SECONDS))
+    if [ "$remaining" -lt 1 ]; then
+        echo "$(date) warmup: could not confirm server health (budget spent, pid $pid)" >> "$LOG"
+        return 1
+    fi
+    lookup_cap=2
+    if [ "$remaining" -lt 2 ]; then
+        lookup_cap=1
+    fi
+    lookup_rc=0
+    found=$(listener_pid "$lookup_cap") || lookup_rc=$?
+    if [ "$lookup_rc" -eq 2 ]; then
+        echo "$(date) warmup: could not confirm server health (lookup inconclusive, pid $pid)" >> "$LOG"
+        return 1
+    fi
+    if [ "$lookup_rc" -eq 1 ]; then
+        echo "$(date) warmup: no listener on port $PORT after warmup (pid $pid)" >> "$LOG"
+        return 1
+    fi
+    if [ "$found" != "$pid" ]; then
+        echo "$(date) warmup: port $PORT is now held by pid ${found:-none}, not $pid" >> "$LOG"
+        return 1
+    fi
+    remaining=$((deadline - SECONDS))
+    if [ "$remaining" -lt 1 ]; then
+        echo "$(date) warmup: could not confirm server health (budget spent after lookup, pid $pid)" >> "$LOG"
+        return 1
+    fi
+    probe_cap=2
+    if [ "$remaining" -lt 2 ]; then
+        probe_cap=1
+    fi
+    if curl -fsS --max-time "$probe_cap" -o /dev/null "http://127.0.0.1:$PORT/health" 2>/dev/null; then
+        echo "$(date) warmup: request failed, server still healthy (pid $pid)" >> "$LOG"
+        return 0
+    fi
+    echo "$(date) warmup: server unhealthy after warmup request (pid $pid)" >> "$LOG"
     return 1
 }
 
@@ -158,6 +258,22 @@ start_model_local() {
         echo "ERROR: model file not found: $model_file" >> "$LOG"
         exit 1
     fi
+    # llama.cpp opens a split GGUF shard by shard, but only after the running
+    # server was stopped, so check the set before kill_server.
+    case "$model_file" in
+        *-00001-of-*.gguf)
+            local shard_total=${model_file#*-00001-of-}
+            shard_total=${shard_total%.gguf}
+            local i shard
+            for ((i = 1; i <= 10#$shard_total; i++)); do
+                shard=$(printf '%s-%05d-of-%s.gguf' "${model_file%-00001-of-*}" "$i" "$shard_total")
+                if [ ! -f "$shard" ]; then
+                    echo "ERROR: missing model shard: $shard" | tee -a "$LOG" >&2
+                    exit 1
+                fi
+            done
+            ;;
+    esac
     kill_server
     sleep 1
     mkdir -p "$(dirname "$LOG")"
@@ -181,7 +297,6 @@ start_model_local() {
         >> "$LOG" 2>&1 &
 }
 
-# SwiftBar passes parameters as param1=xxx, param2=yyy, etc.
 first_param=${1:-}
 first_param=${first_param#param1=}
 SYSTEM_MESSAGE=""
@@ -207,31 +322,18 @@ case "${first_param:-qwen4}" in
         warmup_server
         ;;
     qwen4)
-        # Qwen4-35B-A3B Uncensored (Q4_K_M, 36 GB). Abliterated weights from
-        # OpenUncensored; other repos with this name are re-quants.
-        #
-        # 36 GB fits in 32 GB because llama.cpp keeps the 20B n-gram table as a
-        # CPU/disk tensor instead of part of the GPU working set.
-        #
-        # Sampling is the model card's with thinking off. Naming reasoning_effort
-        # here would merge into every request and clash with a client that
-        # turns thinking on (the template raises on effort=off + thinking on).
-        #
-        # 131072 is the largest context that keeps decode speed on this machine;
-        # 262144 loads but collapses. One slot because the KV pool is shared, so
-        # a second concurrent long request would fail rather than wait.
-        #
-        # ngram-simple speeds up replies that repeat the prompt; free-form
-        # replies are unaffected.
+        # Qwen4-35B-A3B GSQ-RCO IQ3_S. `draft-mtp` uses the blk.40 head inside
+        # the model file, not a second model; ngram-simple drafts nothing for
+        # prose, so it is not combined.
         LLAMA_BIN="$LLAMA_BIN_QWEN4"
         UBATCH=512
-        kill_server
-        start_model \
-            "OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF:Q4_K_M" \
-            "qwen4-35b-a3b-uncensored" \
+        start_model_local \
+            "$MODEL_DIR/Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00001-of-00002.gguf" \
+            "qwen4-35b-a3b-iq3s-mtp" \
             -c 131072 \
             --parallel 1 \
-            --spec-type ngram-simple \
+            --spec-type draft-mtp \
+            --spec-draft-n-max 3 \
             --temp 0.7 --top-p 0.8 --top-k 20 --presence-penalty 1.5 \
             --chat-template-kwargs '{"enable_thinking":false}' \
             --no-mmproj \

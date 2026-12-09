@@ -12,7 +12,9 @@ buildNpmPackage {
     path = ../../config/pi/extensions/usage-otel;
   };
 
-  npmDepsHash = "sha256-nxwYoNdAQQvi5C9JvJLwQMpa1r1w8ESB4Cg5/zPM7JQ=";
+  # Regenerate when package-lock.json changes; Renovate does not:
+  #   prefetch-npm-deps config/pi/extensions/usage-otel/package-lock.json
+  npmDepsHash = "sha256-1OEajOyD2SEAscCWx6W+ztlKxw/shzCAcmSsjp9JJ/4=";
   npmFlags = [ "--omit=dev" ];
   dontNpmBuild = true;
 
