@@ -4,7 +4,7 @@
 #
 # Delete this package and the LLAMA_BIN_QWEN4 branch once nixpkgs reaches a
 # release that loads the Qwen4 GGUF.
-pkgs.llama-cpp.overrideAttrs (old: {
+pkgs.llama-cpp.overrideAttrs (_: {
   version = "0.0.0-unstable-2026-12-04";
   src = pkgs.fetchFromGitHub {
     owner = "ggml-org";
