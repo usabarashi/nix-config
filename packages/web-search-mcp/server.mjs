@@ -2,10 +2,9 @@
 // Stdio MCP server for web search, spawned by llama-server
 // (--mcp-servers-config). Node builtins only.
 //
-// Tavily is used when a key resolves; DuckDuckGo and Bing are scraped
-// otherwise. All three are fixed origins, the model supplies only a query, and
-// redirects are refused. read_page goes to Tavily too: a page the model names is
-// never fetched from this machine.
+// Tavily when a key resolves, DuckDuckGo and Bing scraped otherwise; all are
+// fixed origins, the model supplies only a query, and redirects are refused.
+// read_page also goes to Tavily, so no model-named page is fetched here.
 
 import { createInterface } from "node:readline";
 import { readFileSync } from "node:fs";
@@ -218,7 +217,7 @@ async function readTavilyPage(url, key) {
     throw new Error(`tavily extract: ${why}`);
   }
   const content = (page.raw_content ?? "")
-    .replace(/^!\[[^\]]*\]\([^)]*\)\s*$/gm, "")
+    .replace(/^!\[[^\]\r\n]*\]\([^)\r\n]*\)[^\S\r\n]*$/gm, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
   if (!content) throw new Error("tavily extract: empty page");
@@ -227,8 +226,7 @@ async function readTavilyPage(url, key) {
   return `${page.url || url}\n\n${clipped}`;
 }
 
-// Tavily receives whatever is submitted, so keep the obvious non-public cases
-// out before the URL leaves this machine.
+// Tavily receives the URL, so reject the obvious non-public cases first.
 function publicUrl(raw) {
   if (typeof raw !== "string" || raw.length > 2048) {
     throw new Error("url must be an http(s) URL under 2048 characters");
@@ -245,7 +243,13 @@ function publicUrl(raw) {
   if (u.username || u.password) throw new Error("url must not embed credentials");
   // A trailing dot is the DNS root, so check without it (localhost. still counts).
   const host = u.hostname.toLowerCase().replace(/\.+$/, "");
-  if (!host.includes(".") || /\.(local|internal|localhost)$/.test(host) || /^[\d.]+$/.test(host)) {
+  if (
+    !host.includes(".") ||
+    host === "home.arpa" ||
+    host.endsWith(".home.arpa") ||
+    /\.(local|internal|localhost)$/.test(host) ||
+    /^[\d.]+$/.test(host)
+  ) {
     throw new Error("url must name a public host");
   }
   u.hostname = host;
@@ -321,7 +325,7 @@ function makeWriter(out) {
 
 async function handle(msg, w) {
   const { id, method, params } = msg;
-  if (id === undefined) return; // notification
+  if (id === undefined) return;
 
   switch (method) {
     case "initialize":

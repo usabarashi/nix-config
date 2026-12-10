@@ -4,8 +4,7 @@ import assert from "node:assert/strict";
 import { Readable } from "node:stream";
 import { search, readPage, negotiateVersion, __setDeps, serve } from "./server.mjs";
 
-// No test may reach the real key store: the machine may have a Tavily key in
-// the Keychain, and that alone changes which backend runs.
+// No test may reach the real key store: a Keychain key changes the backend.
 beforeEach(() => {
   delete process.env.TAVILY_API_KEY;
   delete process.env.TAVILY_KEY_CMD;
@@ -358,6 +357,23 @@ test("read_page refuses credentials and non-public hosts before sending", async 
   await assert.rejects(() => readPage({ url: "https://intranet/a" }), /public host/);
   await assert.rejects(() => readPage({ url: "http://localhost./a" }), /public host/);
   await assert.rejects(() => readPage({ url: "http://printer.local./a" }), /public host/);
+  await assert.rejects(() => readPage({ url: "http://printer.home.arpa/a" }), /public host/);
+  await assert.rejects(() => readPage({ url: "http://home.arpa./a" }), /public host/);
+});
+
+test("read_page drops image lines without eating the prose after them", async () => {
+  process.env.TAVILY_API_KEY = "test-key";
+  const raw =
+    "![badge](https://img.test/b.svg)\n\nReal paragraph.\n![broken](https://img.test/c.svg\nsecond line survives (including this note)";
+  __setDeps({ fetch: async () => response(extractBody(raw)) });
+  const text = await readPage({ url: "https://example.com/a" });
+  assert.ok(!text.includes("b.svg"), "a standalone image line is dropped");
+  assert.match(text, /Real paragraph\./);
+  assert.match(
+    text,
+    /second line survives \(including this note\)/,
+    "an incomplete image does not swallow the next line's closing parenthesis",
+  );
 });
 
 test("read_page accepts a trailing-dot public host and normalizes it", async () => {
