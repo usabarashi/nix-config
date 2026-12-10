@@ -3,8 +3,7 @@
 set -euo pipefail
 
 LLAMA_BIN="@llamaServer@"
-# Qwen4 needs a llama.cpp newer than the nixpkgs pin (it knows the `qwen4`
-# pre-tokenizer); packages/llama-cpp-qwen4.nix builds master for the Qwen4 profiles.
+# packages/llama-cpp-qwen4.nix = nixpkgs' build plus the Web UI date patch.
 LLAMA_BIN_QWEN4="@llamaServerQwen4@"
 PORT=18080
 LOG="$HOME/.cache/llama-server/llama-server.log"
