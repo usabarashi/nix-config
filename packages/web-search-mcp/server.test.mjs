@@ -2,10 +2,9 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
-import { search, negotiateVersion, __setDeps, serve } from "./server.mjs";
+import { search, readPage, negotiateVersion, __setDeps, serve } from "./server.mjs";
 
-// No test may reach the real key store: the machine may have a Tavily key in
-// the Keychain, and that alone changes which backend runs.
+// No test may reach the real key store: a Keychain key changes the backend.
 beforeEach(() => {
   delete process.env.TAVILY_API_KEY;
   delete process.env.TAVILY_KEY_CMD;
@@ -298,7 +297,7 @@ test("answers over stdio, matching replies by id", async () => {
   const fakeStdin = Readable.from([
     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2099-12-31"}}\n',
     '{"jsonrpc":"2.0","id":2,"method":"nope"}\n',
-    '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_page","arguments":{}}}\n',
+    '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"nope_tool","arguments":{}}}\n',
     'not json\n',
   ]);
   serve(fakeStdin, out);
@@ -308,4 +307,111 @@ test("answers over stdio, matching replies by id", async () => {
   assert.equal((await waitFor(2)).error.code, -32601);
   assert.equal((await waitFor(3)).error.code, -32602);
   assert.equal((await waitFor(null)).error.code, -32700);
+});
+
+const EXTRACT_URL = "https://api.tavily.com/extract";
+
+function extractBody(content) {
+  return JSON.stringify({ results: [{ url: "https://example.com/a", raw_content: content }] });
+}
+
+test("read_page returns the extracted text through Tavily", async () => {
+  process.env.TAVILY_API_KEY = "test-key";
+  let seen;
+  __setDeps({
+    fetch: async (url, init) => {
+      seen = { url, init };
+      return response(extractBody("Hello page"));
+    },
+  });
+  const text = await readPage({ url: "https://example.com/a" });
+  assert.equal(seen.url, EXTRACT_URL);
+  assert.equal(seen.init.headers.authorization, "Bearer test-key");
+  assert.equal(seen.init.redirect, "error");
+  assert.deepEqual(JSON.parse(seen.init.body), { urls: ["https://example.com/a"] });
+  assert.match(text, /^https:\/\/example\.com\/a\n\nHello page$/);
+});
+
+test("read_page truncates long pages", async () => {
+  process.env.TAVILY_API_KEY = "test-key";
+  __setDeps({ fetch: async () => response(extractBody("x".repeat(25000))) });
+  const text = await readPage({ url: "https://example.com/a" });
+  assert.ok(text.endsWith("[truncated]"));
+  assert.ok(text.length < 20200);
+});
+
+test("read_page refuses non-http and oversized URLs", async () => {
+  __setDeps({ fetch: async () => assert.fail("must not fetch") });
+  await assert.rejects(() => readPage({ url: "file:///etc/passwd" }), /http\(s\) URL/);
+  await assert.rejects(() => readPage({ url: `https://x.test/${"a".repeat(3000)}` }), /http\(s\) URL/);
+  await assert.rejects(() => readPage({ url: 42 }), /http\(s\) URL/);
+});
+
+test("read_page refuses credentials and non-public hosts before sending", async () => {
+  process.env.TAVILY_API_KEY = "test-key";
+  __setDeps({ fetch: async () => assert.fail("must not fetch") });
+  await assert.rejects(() => readPage({ url: "https://user:pw@example.com/a" }), /credentials/);
+  await assert.rejects(() => readPage({ url: "http://localhost:8080/a" }), /public host/);
+  await assert.rejects(() => readPage({ url: "http://printer.local/a" }), /public host/);
+  await assert.rejects(() => readPage({ url: "http://127.0.0.1/a" }), /public host/);
+  await assert.rejects(() => readPage({ url: "https://intranet/a" }), /public host/);
+  await assert.rejects(() => readPage({ url: "http://localhost./a" }), /public host/);
+  await assert.rejects(() => readPage({ url: "http://printer.local./a" }), /public host/);
+  await assert.rejects(() => readPage({ url: "http://printer.home.arpa/a" }), /public host/);
+  await assert.rejects(() => readPage({ url: "http://home.arpa./a" }), /public host/);
+});
+
+test("read_page drops image lines without eating the prose after them", async () => {
+  process.env.TAVILY_API_KEY = "test-key";
+  const raw =
+    "![badge](https://img.test/b.svg)\n\nReal paragraph.\n![broken](https://img.test/c.svg\nsecond line survives (including this note)";
+  __setDeps({ fetch: async () => response(extractBody(raw)) });
+  const text = await readPage({ url: "https://example.com/a" });
+  assert.ok(!text.includes("b.svg"), "a standalone image line is dropped");
+  assert.match(text, /Real paragraph\./);
+  assert.match(
+    text,
+    /second line survives \(including this note\)/,
+    "an incomplete image does not swallow the next line's closing parenthesis",
+  );
+});
+
+test("read_page accepts a trailing-dot public host and normalizes it", async () => {
+  process.env.TAVILY_API_KEY = "test-key";
+  let body;
+  __setDeps({
+    fetch: async (_, init) => {
+      body = JSON.parse(init.body);
+      return response(extractBody("page"));
+    },
+  });
+  await readPage({ url: "https://example.com./a" });
+  assert.deepEqual(body.urls, ["https://example.com/a"]);
+});
+
+test("read_page strips the fragment from the submitted URL", async () => {
+  process.env.TAVILY_API_KEY = "test-key";
+  let body;
+  __setDeps({
+    fetch: async (_, init) => {
+      body = JSON.parse(init.body);
+      return response(extractBody("page"));
+    },
+  });
+  await readPage({ url: "https://example.com/a?q=1#section" });
+  assert.deepEqual(body.urls, ["https://example.com/a?q=1"]);
+});
+
+test("read_page explains a missing key instead of fetching", async () => {
+  __setDeps({ fetch: async () => assert.fail("must not fetch") });
+  await assert.rejects(() => readPage({ url: "https://example.com/a" }), /Tavily key/);
+});
+
+test("read_page reports the extract failure", async () => {
+  process.env.TAVILY_API_KEY = "test-key";
+  __setDeps({
+    fetch: async () =>
+      response(JSON.stringify({ results: [], failed_results: [{ url: "https://example.com/a", error: "404" }] })),
+  });
+  await assert.rejects(() => readPage({ url: "https://example.com/a" }), /tavily extract: 404/);
 });
