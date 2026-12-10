@@ -1,10 +1,16 @@
 #!/bin/bash
-# Expands @llamaServer@ / @llamaServerQwen4@ at build time.
+# Expands @llamaServer@ / @llamaServerQwen4@ / @loraLangfix@ / @loraJaKit@ at build time.
 set -euo pipefail
 
 LLAMA_BIN="@llamaServer@"
 # packages/llama-cpp-qwen4.nix = nixpkgs' build plus the Web UI date patch.
 LLAMA_BIN_QWEN4="@llamaServerQwen4@"
+
+# Output-head LoRAs for the Qwen4 chat model (built in modules/shared/llm.nix).
+# langfix zeroes the simplified-Chinese and Hangul output rows, ja-kit damps
+# stray English prose. `qwen4` loads both, `qwen4-raw` loads neither.
+LORA_LANGFIX="@loraLangfix@"
+LORA_JAKIT="@loraJaKit@"
 PORT=18080
 LOG="$HOME/.cache/llama-server/llama-server.log"
 MAX_LOG_SIZE=104857600
@@ -300,15 +306,29 @@ first_param=${1:-}
 first_param=${first_param#param1=}
 SYSTEM_MESSAGE=""
 case "${first_param:-qwen4}" in
-    qwen4)
+    qwen4 | qwen4-raw)
         # Qwen4-35B-A3B GSQ-RCO IQ3_S. `draft-mtp` uses the blk.40 head inside
         # the model file, not a second model; ngram-simple drafts nothing for
         # prose, so it is not combined.
+        #
+        # `qwen4` adds the two output-head LoRAs described at the top. Probe on
+        # this quant (20 Japanese prompts, seed 7, presence_penalty 1.5): the
+        # stock model put a non-JIS kanji in 7/20 answers (働き方与时間, 难题,
+        # 城镇化率 …); with the LoRAs 0/20, and 0/20 at seed 11. `qwen4-raw`
+        # starts the same model without them for A/B.
         LLAMA_BIN="$LLAMA_BIN_QWEN4"
         UBATCH=512
+        if [ "$first_param" = "qwen4" ]; then
+            set -- --lora "$LORA_LANGFIX,$LORA_JAKIT"
+            ALIAS_SUFFIX=""
+        else
+            set --
+            ALIAS_SUFFIX="-raw"
+        fi
         start_model_local \
             "$MODEL_DIR/Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00001-of-00002.gguf" \
-            "qwen4-35b-a3b-iq3s-mtp" \
+            "qwen4-35b-a3b-iq3s-mtp$ALIAS_SUFFIX" \
+            "$@" \
             -c 131072 \
             --parallel 1 \
             --spec-type draft-mtp \
