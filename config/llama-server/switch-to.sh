@@ -14,10 +14,8 @@ WEBUI_DEFAULTS="$HOME/.config/llama-server/webui-defaults.json"
 BATCH=4096
 UBATCH=1024
 
-# The default system message pins today's date and tells a chat model to search for
-# facts it cannot confirm instead of answering from memory: without that, a model
-# states a plausible guess as fact. Translation models pass their own (see the
-# plamo-* case): PLaMo reads the first system message as translation `context`.
+# PLaMo reads the first system message as translation `context`, so the plamo-*
+# cases pass their own instead of this default.
 webui_config() {
     local system_message=${1:-}
     if [ -z "$system_message" ]; then
