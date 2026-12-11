@@ -14,13 +14,14 @@ WEBUI_DEFAULTS="$HOME/.config/llama-server/webui-defaults.json"
 BATCH=4096
 UBATCH=1024
 
-# The default system message is today's date so a chat model does not anchor to
-# its training cutoff. Translation models pass their own (see the plamo-* case):
-# PLaMo reads the first system message as translation `context`.
+# PLaMo reads the first system message as translation `context`, so the plamo-*
+# cases pass their own instead of this default.
 webui_config() {
     local system_message=${1:-}
     if [ -z "$system_message" ]; then
-        system_message="Today is $(date '+%Y-%m-%d'). The current time is approximately $(date '+%H:%M'). Treat this as the current date and time for all references."
+        system_message="Today is $(date '+%Y-%m-%d'). The current time is approximately $(date '+%H:%M'). Treat this as the current date and time for all references.
+
+Answer stable, well-established questions directly. For current or changing information, or a factual detail you would otherwise have to guess, use websearch_search if available. Use websearch_read_page, when available, if the snippets are insufficient. Cite only sources you actually consulted. If you cannot verify the answer because a tool is unavailable or the evidence is insufficient, say what remains unverified rather than guessing."
     fi
 
     mkdir -p "$(dirname "$WEBUI_CONFIG")"
