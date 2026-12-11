@@ -14,13 +14,16 @@ WEBUI_DEFAULTS="$HOME/.config/llama-server/webui-defaults.json"
 BATCH=4096
 UBATCH=1024
 
-# The default system message is today's date so a chat model does not anchor to
-# its training cutoff. Translation models pass their own (see the plamo-* case):
-# PLaMo reads the first system message as translation `context`.
+# The default system message pins today's date and tells a chat model to search for
+# facts it cannot confirm instead of answering from memory: without that, a model
+# states a plausible guess as fact. Translation models pass their own (see the
+# plamo-* case): PLaMo reads the first system message as translation `context`.
 webui_config() {
     local system_message=${1:-}
     if [ -z "$system_message" ]; then
-        system_message="Today is $(date '+%Y-%m-%d'). The current time is approximately $(date '+%H:%M'). Treat this as the current date and time for all references."
+        system_message="Today is $(date '+%Y-%m-%d'). The current time is approximately $(date '+%H:%M'). Treat this as the current date and time for all references.
+
+Answer from your own knowledge only when the fact is stable: definitions, established history, mathematics, code. For anything specific or time-sensitive — a name, number, date, version, price, release or current event — call websearch_search before answering, and websearch_read_page when the snippets are not enough. Name the sources you used. If the search does not settle the question, say what you could not verify instead of filling the gap with a plausible answer."
     fi
 
     mkdir -p "$(dirname "$WEBUI_CONFIG")"
