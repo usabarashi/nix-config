@@ -21,8 +21,8 @@
   ],
   "compaction": {
     "modelOverrides": {
-      "llamacpp-local/qwen4-35b-a3b-iq3s-mtp": {
-        "reserveTokens": 32768
+      "llamacpp-local/qwen4-35b-a3b-ja-clean": {
+        "reserveTokens": 16384
       }
     }
   }

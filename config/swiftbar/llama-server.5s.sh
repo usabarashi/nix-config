@@ -83,7 +83,7 @@ if is_running; then
 
     if [ -n "$ALIAS" ]; then
         case "$ALIAS" in
-             *qwen4*-ja-clean*) DISPLAY="QWEN4 35B JA" ; MEM="~34 GB" ;;
+             *qwen4*-ja-clean*) DISPLAY="QWEN4 35B JA" ; MEM="33.6 GiB GGUF" ;;
             *plamo*-en) DISPLAY="PLAMO 8B → EN" ; MEM="~8 GB" ;;
             *plamo*-ja-easy) DISPLAY="PLAMO 8B → EASY JA" ; MEM="~8 GB" ;;
             *plamo*-ja) DISPLAY="PLAMO 8B → JA" ; MEM="~8 GB" ;;
