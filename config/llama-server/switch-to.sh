@@ -5,6 +5,7 @@ set -euo pipefail
 LLAMA_BIN="@llamaServer@"
 # packages/llama-cpp-qwen4.nix = nixpkgs' build plus the Web UI date patch.
 LLAMA_BIN_QWEN4="@llamaServerQwen4@"
+
 PORT=18080
 LOG="$HOME/.cache/llama-server/llama-server.log"
 MAX_LOG_SIZE=104857600
@@ -77,18 +78,16 @@ kill_server() {
     fi
 }
 
-# Two files, pinned to ISTA-DASLab revision 5ad37d0645bfce69cab202c1077fad1243e25bed.
-# Install once and verify the hashes here, not on every start:
-#   00001 weights 16613949728 bytes  4177fa7433d4f4d98a079d2520ae85316151ed883b2a2f2fd1ab05d18c2d73c6
-#   00002 n-gram  21760487616 bytes  537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e
-#   mkdir -p "$MODEL_DIR" && cd "$MODEL_DIR"
-#   hf download ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF \
-#     --revision 5ad37d0645bfce69cab202c1077fad1243e25bed \
-#     --include "Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00001-of-00002.gguf" "ngram/*Q8_0*" --local-dir .
-#   mv ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf \
-#     Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00002-of-00002.gguf
-#   shasum -a 256 Qwen4-35B-A3B-GSQ-RCO-IQ3_S-0000*.gguf   # compare with the two above
-MODEL_DIR="$HOME/.cache/llama-server/models/Qwen4-35B-A3B-GSQ-RCO-IQ3_S"
+# Chat model: satost112/Qwen4-35B-A3B-ja-clean (Skillbridge, Apache-2.0) — an
+# unofficial Japanese derivative that retunes lm_head and the last six layers only.
+# The GGUF is en0002's quantization, and the resolve URL tracks `main`, so verify a
+# fresh download against this locally measured digest (a local check, not upstream
+# attestation):
+#   36078192256 bytes  044009b4ec8215215fbdedf0add576d79bc121a66c69990cc633357307e769ef
+#   mkdir -p "$MODEL_DIR_JA" && cd "$MODEL_DIR_JA"
+#   curl -L -O https://huggingface.co/en0002/Qwen4-35B-A3B-ja-clean-GGUF/resolve/main/Qwen4-35B-A3B-ja-clean_Q4_K_M.gguf
+#   shasum -a 256 Qwen4-35B-A3B-ja-clean_Q4_K_M.gguf
+MODEL_DIR_JA="$HOME/.cache/llama-server/models/Qwen4-ja-clean-Q4_K_M"
 WARMUP_MARKER="/tmp/llama-server-warmup.${UID}"
 
 # Warmup: pre-compile Metal pipelines and fault model pages into memory
@@ -301,18 +300,15 @@ first_param=${first_param#param1=}
 SYSTEM_MESSAGE=""
 case "${first_param:-qwen4}" in
     qwen4)
-        # Qwen4-35B-A3B GSQ-RCO IQ3_S. `draft-mtp` uses the blk.40 head inside
-        # the model file, not a second model; ngram-simple drafts nothing for
-        # prose, so it is not combined.
+        # The 20B per-layer token table would otherwise take a Metal buffer.
         LLAMA_BIN="$LLAMA_BIN_QWEN4"
         UBATCH=512
         start_model_local \
-            "$MODEL_DIR/Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00001-of-00002.gguf" \
-            "qwen4-35b-a3b-iq3s-mtp" \
-            -c 131072 \
+            "$MODEL_DIR_JA/Qwen4-35B-A3B-ja-clean_Q4_K_M.gguf" \
+            "qwen4-35b-a3b-ja-clean" \
+            -c 65536 \
+            -ot 'per_layer_token_embd\.weight=CPU' \
             --parallel 1 \
-            --spec-type draft-mtp \
-            --spec-draft-n-max 3 \
             --temp 0.7 --top-p 0.8 --top-k 20 --presence-penalty 1.5 \
             --chat-template-kwargs '{"enable_thinking":false}' \
             --no-mmproj \
