@@ -80,24 +80,13 @@ kill_server() {
 
 # Chat model: satost112/Qwen4-35B-A3B-ja-clean (Skillbridge, Apache-2.0) — an
 # unofficial Japanese derivative that retunes lm_head and the last six layers only.
-# The GGUF below is en0002's quantization. The resolve URL tracks `main`, so the
-# digest below is a locally measured value: compare the downloaded file against it.
-# It identifies the file we run and measured; it is not upstream attestation.
+# The GGUF is en0002's quantization, and the resolve URL tracks `main`, so verify a
+# fresh download against this locally measured digest (a local check, not upstream
+# attestation):
 #   36078192256 bytes  044009b4ec8215215fbdedf0add576d79bc121a66c69990cc633357307e769ef
 #   mkdir -p "$MODEL_DIR_JA" && cd "$MODEL_DIR_JA"
 #   curl -L -O https://huggingface.co/en0002/Qwen4-35B-A3B-ja-clean-GGUF/resolve/main/Qwen4-35B-A3B-ja-clean_Q4_K_M.gguf
-#   shasum -a 256 Qwen4-35B-A3B-ja-clean_Q4_K_M.gguf   # compare once after download
-# `-ot` below only changes placement: per_layer_token_embd.weight is present in this
-# GGUF (a 20B lookup table) and the pattern pins it to CPU, matching the separate
-# ngram shard the old split build mapped the same way.
-# Cold start on this host: 21 s from exec to /health 200, well inside the 300 s
-# warmup budget above. The file is checked before kill_server, so a missing model
-# leaves a running server untouched.
-# Probe (2026-12-11, 20 Japanese prompts): 0/20 answers with a non-JIS kanji, where
-# the previous GSQ-RCO IQ3_S build (plus output-head LoRAs) had 7/20. JGLUE JCQA 90 /
-# JNLI 84 / JSQuAD EM 88 against 87 / 75 / 84. That IQ3_S setup was removed once
-# this model was in use; re-download it from ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF
-# (IQ3_S shard 1 plus the ngram/Q8_0 shard) if it is ever needed again.
+#   shasum -a 256 Qwen4-35B-A3B-ja-clean_Q4_K_M.gguf
 MODEL_DIR_JA="$HOME/.cache/llama-server/models/Qwen4-ja-clean-Q4_K_M"
 WARMUP_MARKER="/tmp/llama-server-warmup.${UID}"
 
@@ -311,13 +300,7 @@ first_param=${first_param#param1=}
 SYSTEM_MESSAGE=""
 case "${first_param:-qwen4}" in
     qwen4)
-        # Qwen4-35B-A3B-ja-clean (Japanese derivative, Q4_K_M).
-        # Its 20B per-layer token table sits inside this single file, so -ot keeps
-        # it on CPU instead of in a Metal buffer (the previous split IQ3_S build
-        # got the same placement implicitly through its separate ngram shard).
-        # `draft-mtp` stays off: on the IQ3_S build the draft head accepted 0.367
-        # tokens at mean length 2.10 and generation was slower with it (27-28 vs
-        # 32 tok/s).
+        # The 20B per-layer token table would otherwise take a Metal buffer.
         LLAMA_BIN="$LLAMA_BIN_QWEN4"
         UBATCH=512
         start_model_local \
