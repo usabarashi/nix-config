@@ -23,7 +23,7 @@ webui_config() {
     if [ -z "$system_message" ]; then
         system_message="Today is $(date '+%Y-%m-%d'). The current time is approximately $(date '+%H:%M'). Treat this as the current date and time for all references.
 
-Answer from your own knowledge only when the fact is stable: definitions, established history, mathematics, code. For anything specific or time-sensitive — a name, number, date, version, price, release or current event — call websearch_search before answering, and websearch_read_page when the snippets are not enough. Name the sources you used. If the search does not settle the question, say what you could not verify instead of filling the gap with a plausible answer."
+Answer stable, well-established questions directly. For current or changing information, or a factual detail you would otherwise have to guess, use websearch_search if available. Use websearch_read_page, when available, if the snippets are insufficient. Cite only sources you actually consulted. If you cannot verify the answer because a tool is unavailable or the evidence is insufficient, say what remains unverified rather than guessing."
     fi
 
     mkdir -p "$(dirname "$WEBUI_CONFIG")"
