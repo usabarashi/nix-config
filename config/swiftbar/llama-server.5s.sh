@@ -83,7 +83,7 @@ if is_running; then
 
     if [ -n "$ALIAS" ]; then
         case "$ALIAS" in
-             *qwen4*-iq3s*) DISPLAY="QWEN4 35B" ; MEM="~16 GB" ;;
+             *qwen4*-ja-clean*) DISPLAY="QWEN4 35B JA" ; MEM="~34 GB" ;;
             *plamo*-en) DISPLAY="PLAMO 8B → EN" ; MEM="~8 GB" ;;
             *plamo*-ja-easy) DISPLAY="PLAMO 8B → EASY JA" ; MEM="~8 GB" ;;
             *plamo*-ja) DISPLAY="PLAMO 8B → JA" ; MEM="~8 GB" ;;
@@ -107,14 +107,14 @@ if is_running; then
     # Gray out the currently active model. The PLaMo direction is part of the
     # alias, so only the active direction is grayed out and the other one stays
     # selectable.
-    qwen4_gray="" ; plamo_en_gray="" ; plamo_ja_gray="" ; plamo_easy_gray=""
+    qwen4_ja_gray="" ; plamo_en_gray="" ; plamo_ja_gray="" ; plamo_easy_gray=""
     case "$ALIAS" in
-        *qwen4*-iq3s*)  qwen4_gray="color=gray" ;;
+        *qwen4*-ja-clean*) qwen4_ja_gray="color=gray" ;;
         *plamo*-en)     plamo_en_gray="color=gray" ;;
         *plamo*-ja-easy) plamo_easy_gray="color=gray" ;;
         *plamo*-ja)     plamo_ja_gray="color=gray" ;;
     esac
-    echo "Switch to Qwen4 35B (IQ3_S+MTP) | bash=$SWITCH_TO param1=qwen4 terminal=false refresh=5s ${qwen4_gray}"
+    echo "Switch to Qwen4 35B JA (ja-clean) | bash=$SWITCH_TO param1=qwen4 terminal=false refresh=5s ${qwen4_ja_gray}"
     echo "Switch to PLaMo 8B → English | bash=$SWITCH_TO param1=plamo-en terminal=false refresh=5s ${plamo_en_gray}"
     echo "Switch to PLaMo 8B → 日本語 | bash=$SWITCH_TO param1=plamo-ja terminal=false refresh=5s ${plamo_ja_gray}"
     echo "Switch to PLaMo 8B → やさしい日本語 | bash=$SWITCH_TO param1=plamo-ja-easy terminal=false refresh=5s ${plamo_easy_gray}"
@@ -132,7 +132,7 @@ elif is_transitioning; then
     all="color=gray"
     if [ -n "${PID:-}" ]; then stop_all=""; else stop_all="color=gray"; fi
     echo "Open Web UI (starting...) | href=http://127.0.0.1:${PORT} $all"
-    echo "Start Qwen4 35B (IQ3_S+MTP) | bash=$SWITCH_TO param1=qwen4 terminal=false refresh=5s $all"
+    echo "Start Qwen4 35B JA (ja-clean) | bash=$SWITCH_TO param1=qwen4 terminal=false refresh=5s $all"
     echo "Start PLaMo 8B → English | bash=$SWITCH_TO param1=plamo-en terminal=false refresh=5s $all"
     echo "Start PLaMo 8B → 日本語 | bash=$SWITCH_TO param1=plamo-ja terminal=false refresh=5s $all"
     echo "Start PLaMo 8B → やさしい日本語 | bash=$SWITCH_TO param1=plamo-ja-easy terminal=false refresh=5s $all"
@@ -143,7 +143,7 @@ else
     echo "---"
     echo "Stopped"
     echo "---"
-    echo "Start Qwen4 35B (IQ3_S+MTP) | bash=$SWITCH_TO param1=qwen4 terminal=false refresh=5s"
+    echo "Start Qwen4 35B JA (ja-clean) | bash=$SWITCH_TO param1=qwen4 terminal=false refresh=5s"
     echo "Start PLaMo 8B → English | bash=$SWITCH_TO param1=plamo-en terminal=false refresh=5s"
     echo "Start PLaMo 8B → 日本語 | bash=$SWITCH_TO param1=plamo-ja terminal=false refresh=5s"
     echo "Start PLaMo 8B → やさしい日本語 | bash=$SWITCH_TO param1=plamo-ja-easy terminal=false refresh=5s"
