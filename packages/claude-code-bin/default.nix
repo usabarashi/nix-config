@@ -1,16 +1,13 @@
-# Claude Code native binary fetched from Google Cloud Storage, managed independently of nixpkgs.
-#
-# Update workflow: update `version` and `hash` below, then deploy.
 {
   fetchurl,
   lib,
   stdenvNoCC,
 }:
 let
-  version = "2.1.337";
+  version = "2.1.346";
   src = fetchurl {
     url = "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/${version}/darwin-arm64/claude";
-    hash = "sha256-dbUan27DQYZZVEeajqIJbkgxIigWcStRuzKs4e5FZX8=";
+    hash = "sha256-ZfTztscy5CB9KuwzpWJC99VhdN5THHasesWvQC3GITY=";
   };
 in
 stdenvNoCC.mkDerivation {
