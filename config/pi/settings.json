@@ -16,7 +16,7 @@
   ],
   "packages": [
     "npm:@rahularya01/pi-cursor@1.4.39",
-    "npm:pi-advisor-flow@0.17.0",
+    "npm:pi-advisor-flow@0.18.2",
     "npm:pi-goal-moonland@0.2.0"
   ],
   "compaction": {
