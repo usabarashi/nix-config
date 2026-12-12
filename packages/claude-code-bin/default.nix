@@ -1,6 +1,3 @@
-# Claude Code native binary fetched from Google Cloud Storage, managed independently of nixpkgs.
-#
-# Update workflow: update `version` and `hash` below, then deploy.
 {
   fetchurl,
   lib,

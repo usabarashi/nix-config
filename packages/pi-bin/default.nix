@@ -1,19 +1,3 @@
-# Pi (`pi`), Earendil Works' minimal terminal coding agent, distributed as a
-# Bun-compiled standalone Mach-O via GitHub Releases. The official installer
-# (`curl -fsSL https://pi.dev/install.sh | sh`) installs the npm package; this
-# tarball is the pinned, dependency-free equivalent. Pinned here so
-# `pi update --self` cannot drift the store path out from under Nix.
-#
-# The Bun binary resolves its runtime assets -- theme/, export-html/, and
-# photon_rs_bg.wasm -- from the directory of the executable
-# (path.dirname(process.execPath)), so the whole release tree is installed
-# under libexec and exposed through a thin wrapper. Installing only the binary
-# into $out/bin would leave those lookups pointing at the store bin/, which
-# holds no assets.
-#
-# Update workflow: read the current version from GitHub Releases, then update
-# `version` and `hash` (nix store prefetch-file --json <url>, or the release's
-# SHA256SUMS asset).
 {
   fetchurl,
   lib,
@@ -37,6 +21,8 @@ stdenvNoCC.mkDerivation {
   # Preserve the Bun-compiled binary's code signature; stripping invalidates it
   # and the macOS kernel would kill the binary on launch.
   dontStrip = true;
+  # Pi resolves runtime assets relative to the executable, so keep the
+  # release tree intact under libexec and expose the binary via a wrapper.
   installPhase = ''
     runHook preInstall
 
