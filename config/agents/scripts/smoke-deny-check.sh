@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regression tests for deny-check.sh (no network, no credentials).
+# Regression tests for deny-check.sh.
 set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd -P)"
@@ -9,7 +9,7 @@ SETTINGS="${SETTINGS:-$(cd "$DIR/../.." && pwd -P)/claude/settings.json}"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "ok: $*"; }
 
-run_case() { # <expected-exit> <json> <description>
+run_case() {
     local expected="$1" input="$2" desc="$3" out st
     set +e
     out="$(printf '%s' "$input" | bash "$CHECK" --settings "$SETTINGS" 2>&1)"

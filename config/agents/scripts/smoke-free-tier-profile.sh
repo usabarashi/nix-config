@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Verify free-tier.sb keeps auth.json/mcp.json immutable while allowing
-# settings.json and state writes. Run on macOS (uses sandbox-exec).
+# settings.json and state writes.
 set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd -P)"
@@ -29,7 +29,7 @@ run_sandboxed() {
       /bin/bash -c "$script" _ "$@" 2>/dev/null
 }
 
-expect_deny() { # <desc> <script> [args...]
+expect_deny() {
     local desc="$1"; shift
     if run_sandboxed "$@"; then
         echo "FAIL: $desc unexpectedly succeeded" >&2
@@ -38,7 +38,7 @@ expect_deny() { # <desc> <script> [args...]
     echo "ok: $desc denied"
 }
 
-expect_allow() { # <desc> <script> [args...]
+expect_allow() {
     local desc="$1"; shift
     if ! run_sandboxed "$@"; then
         echo "FAIL: $desc unexpectedly failed" >&2

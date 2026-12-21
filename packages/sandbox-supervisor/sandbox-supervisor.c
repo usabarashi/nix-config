@@ -50,7 +50,6 @@ static void forward_signal(int sig) {
   }
 }
 
-/* Block SIGHUP/SIGINT/SIGTERM, capturing the previous mask for later restore. */
 static int block_term_signals(sigset_t *oldset) {
   sigset_t set;
   sigemptyset(&set);
@@ -272,8 +271,6 @@ int main(int argc, char **argv) {
     return 1;
   }
   if (child_pid == 0) {
-    /* Child: hand the process back to the caller's signal environment, then
-     * exec the command (sandbox-exec), which execs the agent binary. */
     child_pid = -1;
     restore_default_dispositions();
     (void)restore_signal_mask(&orig_mask);
@@ -282,8 +279,6 @@ int main(int argc, char **argv) {
     _exit(127);
   }
 
-  /* Parent: resume normal signal delivery; pending startup signals (which
-   * arrived while blocked) are now delivered and forwarded to the child. */
   if (restore_signal_mask(&orig_mask) != 0) {
     perror("sigprocmask");
     /* Fail closed but keep waiting so the child is not orphaned. */

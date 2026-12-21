@@ -14,7 +14,6 @@
 # such as @rahularya01/pi-cursor. It is deliberately NOT a nix-config-wide
 # package, and is not exposed in free-tier sessions (which install no packages).
 #
-# Binary version lives in packages/pi-bin/default.nix.
 {
   _1password-cli,
   cacertSecure,
@@ -98,9 +97,6 @@ writeShellScriptBin "pi" ''
   }
   trap cleanup_cloud_tmp EXIT
 
-  # --no-sandbox: bypass the Seatbelt and run the binary directly. Needed for
-  # flows that require a browser (OAuth `/login`, `cursor` login) and useful
-  # from an already-sandboxed context.
   if [ "''${1:-}" = "--no-sandbox" ]; then
       shift
       exec "$PI_BIN" "$@"
@@ -157,14 +153,9 @@ writeShellScriptBin "pi" ''
       exit 1
   fi
 
-  # Fresh private per-invocation temp dir (never the caller's TMPDIR).
   TMP_ROOT_RAW="$(/usr/bin/getconf DARWIN_USER_TEMP_DIR 2>/dev/null || printf '%s' "/private/tmp")"
   TMP_ROOT="$(cd "$TMP_ROOT_RAW" && pwd -P)"
 
-  # ------------------------------------------------------------------ #
-  # free-tier.sb: low-trust providers. Separate code path (different
-  # parameter mapping, env, and roots) from the cloud profile below.
-  # ------------------------------------------------------------------ #
   if [ "$SANDBOX_PROFILE_FILE" = "free-tier.sb" ]; then
       FREE_ROOT="$HOME/.local/share/pi-free"
       FREE_AGENT_DIR="$FREE_ROOT/agent"
@@ -173,9 +164,6 @@ writeShellScriptBin "pi" ''
 
       # TARGET_DIR guard: refuse the filesystem root, $HOME, any ancestor of
       # $HOME, and overlap (either direction) with sensitive protected trees.
-      # `~/.codex` stays protected even though Codex support was removed: the
-      # stale state tree is only cleaned up as a manual step, and this guard
-      # must not lapse while it can still exist.
       reject=0
       [ "$TARGET_DIR" = "/" ] && reject=1
       [ "$TARGET_DIR" = "$HOME" ] && reject=1
@@ -223,10 +211,8 @@ writeShellScriptBin "pi" ''
           chmod 700 "$d" 2>/dev/null || true
       done
 
-      # Independent minimal config (immutable Nix-store content copied in):
-      # free-tier provider whitelist + chrome-devtools MCP only. Remove the
-      # destinations first so a previous (possibly compromised) session cannot
-      # leave a symlink that this copy would follow outside the sandbox.
+      # Fresh copy of the minimal free-tier config. Remove destinations first
+      # so a previous session cannot leave a symlink for this copy to follow.
       rm -f -- "$FREE_AGENT_DIR/settings.json" "$FREE_AGENT_DIR/mcp.json"
       cp -f "${freeTierConfig}/settings.json" "$FREE_AGENT_DIR/settings.json"
       cp -f "${freeTierConfig}/mcp.json" "$FREE_AGENT_DIR/mcp.json"
@@ -305,9 +291,6 @@ writeShellScriptBin "pi" ''
           "$PI_BIN" -e "${pi-usage-otel}/index.ts" "$@"
   fi
 
-  # ------------------------------------------------------------------ #
-  # cloud-restricted.sb (default).
-  # ------------------------------------------------------------------ #
   # Managed inputs (fail closed if activation is incomplete). Realpath resolves
   # the out-of-store symlinks into this repo, which is what Seatbelt evaluates.
   require() {
@@ -346,7 +329,6 @@ writeShellScriptBin "pi" ''
       TARGET_DIR="$FLAKE_ROOT"
   fi
 
-  # Scrub inherited GitHub credential environment variables.
   unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
 
   AGENT_TMP_DIR="$(/usr/bin/mktemp -d "''${TMP_ROOT%/}/pi-cloud.XXXXXX")"

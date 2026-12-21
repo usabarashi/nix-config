@@ -1,6 +1,5 @@
 # Sandboxed Claude Code CLI wrapping the version-pinned claude-code-bin.
 #
-# Binary version lives in packages/claude-code-bin/default.nix.
 {
   lib,
   cacertSecure,
@@ -72,8 +71,6 @@ writeShellScriptBin "claude" ''
   }
   trap cleanup_cloud_tmp EXIT
 
-  # --no-sandbox: bypass sandbox and execute the binary directly.
-  # Useful when invoked from an already-sandboxed context.
   if [ "''${1:-}" = "--no-sandbox" ]; then
       shift
       exec "$CLAUDE_BIN" "$@"
@@ -167,8 +164,6 @@ writeShellScriptBin "claude" ''
       --version|--help|-h) INFO_ARGS=1 ;;
   esac
 
-  # Scrub inherited GitHub credential environment variables (gh gives
-  # GH_TOKEN/GITHUB_TOKEN precedence over config).
   unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
 
   # Private per-invocation temp dir. The root is the per-user system temp dir

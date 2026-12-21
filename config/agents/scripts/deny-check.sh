@@ -1,18 +1,9 @@
 #!/bin/bash
-# Deny-check script for LLM coding agents.
-# Usage: bash deny-check.sh --settings <path-to-settings.json>
-#
-# Reads deny patterns from the given settings file and rejects
-# Bash commands that match any pattern.
-#
-# This is defense-in-depth against ordinary agent mistakes, not a security
-# boundary or a shell parser: quoting, substitutions, and other Bash syntax
-# can still bypass string matching. Seatbelt and the agent's own permission
-# system provide the actual enforcement.
+# Deny-check PreToolUse hook for Claude Code.
+# Defense-in-depth only: not a security boundary or a shell parser.
 
 set -euo pipefail
 
-# --- Parse arguments ---
 SETTINGS_FILE=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -27,7 +18,6 @@ if [[ -z "$SETTINGS_FILE" ]]; then
     exit 2
 fi
 
-# Fail closed when the hook cannot evaluate its policy.
 if [[ ! -r "$SETTINGS_FILE" ]]; then
     echo "Error: deny-check: settings file is not readable" >&2
     exit 2
@@ -87,7 +77,6 @@ while IFS= read -r pattern; do
   fi
 done <<<"$deny_patterns"
 
-# Split common shell command separators so chained commands are checked too.
 temp_command="${command//&&/$'\n'}"
 temp_command="${temp_command//||/$'\n'}"
 temp_command="${temp_command//;/$'\n'}"

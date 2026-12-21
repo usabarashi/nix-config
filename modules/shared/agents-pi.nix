@@ -42,13 +42,9 @@ in
   # models.json, skills/, prompts/, extensions/, ...). Pi rewrites
   # ~/.pi/agent/settings.json on /settings; the atomic write follows the leaf
   # symlink into this repo, so the managed file is the dotfiles-style source of
-  # truth. pi-advisor-flow instead saves advisor.json with a temp-file rename,
-  # which replaces the leaf symlink with a regular file; config/pi/advisor.json
-  # is the declarative source of truth, so sync intentional runtime
-  # /advisor-settings changes back into it (temporary outage workarounds stay
-  # out of the repo). The entry below sets force = true, so the next Home
-  # Manager activation replaces the regular file with the declarative symlink
-  # and discards unsynced runtime changes.
+  # truth. pi-advisor-flow replaces advisor.json by rename, so runtime saves
+  # become a regular file; config/pi/advisor.json remains the declarative
+  # source of truth (the force = true entry restores it on activation).
   #
   # Inside the sandbox these symlinks resolve into this repo, so the wrapper
   # realpaths each managed input and grants the resolved path; the config files
