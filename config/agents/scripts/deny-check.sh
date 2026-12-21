@@ -26,25 +26,31 @@ if ! jq -e . "$SETTINGS_FILE" >/dev/null 2>&1; then
     echo "Error: deny-check: settings file is not valid JSON" >&2
     exit 2
 fi
-if ! jq -e '(.permissions.deny // []) | (type == "array" and all(type == "string"))' "$SETTINGS_FILE" >/dev/null 2>&1; then
+if ! jq -e '
+  if (.permissions? | type) == "null" then true
+  elif (.permissions | type) != "object" then false
+  elif (.permissions | has("deny") | not) then true
+  else (.permissions.deny | type == "array" and all(type == "string"))
+  end
+' "$SETTINGS_FILE" >/dev/null 2>&1; then
     echo "Error: deny-check: invalid permissions.deny schema" >&2
     exit 2
 fi
 
 input=$(cat)
-if ! jq -e . >/dev/null 2>&1 <<<"$input"; then
+if ! jq -e 'type == "object" and (.tool_name | type == "string")' >/dev/null 2>&1 <<<"$input"; then
     echo "Error: deny-check: invalid hook input" >&2
     exit 2
 fi
-command=$(jq -r '.tool_input.command // empty' <<<"$input")
-tool_name=$(jq -r '.tool_name // empty' <<<"$input")
+tool_name=$(jq -r '.tool_name' <<<"$input")
 if [ "$tool_name" != "Bash" ]; then
   exit 0
 fi
-if ! jq -e '.tool_input.command | type == "string"' <<<"$input" >/dev/null 2>&1; then
+if ! jq -e '.tool_input | type == "object" and (.command | type == "string")' >/dev/null 2>&1 <<<"$input"; then
   echo "Error: deny-check: Bash hook input is missing a string command" >&2
   exit 2
 fi
+command=$(jq -r '.tool_input.command' <<<"$input")
 
 if ! deny_patterns=$(jq -r '.permissions.deny // [] | .[] | select(type == "string" and startswith("Bash(")) | gsub("^Bash\\("; "") | gsub("\\)$"; "")' "$SETTINGS_FILE" 2>/dev/null); then
   echo "Error: deny-check: could not read deny rules" >&2

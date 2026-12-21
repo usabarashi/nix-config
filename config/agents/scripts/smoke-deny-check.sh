@@ -28,6 +28,8 @@ run_case 2 '{"tool_name":"Bash","tool_input":{"command":"git status && git commi
 run_case 2 '{"tool_name":"Bash","tool_input":{"command":"echo ok | git commit -m x"}}' "pipelined git commit denied"
 run_case 2 'not-json' "invalid hook input fails closed"
 run_case 2 '{"tool_name":"Bash","tool_input":{}}' "Bash without string command fails closed"
+run_case 2 '{"tool_name":"Bash","tool_input":42}' "non-object tool_input fails closed"
+run_case 2 '42' "non-object hook input fails closed"
 run_case 2 '{"tool_name":"Bash","tool_input":{"command":42}}' "non-string command fails closed"
 
 set +e
@@ -56,5 +58,19 @@ st=$?
 set -e
 [ "$st" -eq 2 ] || fail "invalid deny schema did not fail closed (exit $st)"
 pass "invalid deny schema fails closed"
+printf '%s\n' '{"permissions":{"deny":false}}' > "$BAD_SETTINGS"
+set +e
+printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git status"}}' | bash "$CHECK" --settings "$BAD_SETTINGS" >/dev/null 2>&1
+st=$?
+set -e
+[ "$st" -eq 2 ] || fail "false deny list did not fail closed (exit $st)"
+pass "false deny list fails closed"
+printf '%s\n' '{}' > "$BAD_SETTINGS"
+set +e
+printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git status"}}' | bash "$CHECK" --settings "$BAD_SETTINGS" >/dev/null 2>&1
+st=$?
+set -e
+[ "$st" -eq 0 ] || fail "omitted deny list was rejected (exit $st)"
+pass "omitted deny list allowed"
 
 echo "== all deny-check smoke cases passed =="
