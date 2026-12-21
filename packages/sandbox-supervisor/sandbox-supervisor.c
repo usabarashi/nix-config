@@ -27,8 +27,9 @@
  *
  * Usage: sandbox-supervisor [--cleanup DIR] -- COMMAND [ARGS...]
  */
+#include <dirent.h>
 #include <errno.h>
-#include <ftw.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,7 +50,6 @@ static void forward_signal(int sig) {
   }
 }
 
-/* Block SIGHUP/SIGINT/SIGTERM, capturing the previous mask for later restore. */
 static int block_term_signals(sigset_t *oldset) {
   sigset_t set;
   sigemptyset(&set);
@@ -84,25 +84,145 @@ static void restore_default_dispositions(void) {
   (void)sigaction(SIGTERM, &def, NULL);
 }
 
-static int remove_entry(const char *path, const struct stat *st, int type,
-                        struct FTW *ftw) {
-  (void)st;
-  (void)ftw;
-  if (type == FTW_DP) {
-    return rmdir(path);
+/* Recursively remove the contents of an already-open directory. All
+ * traversal is fd-relative with O_NOFOLLOW/AT_SYMLINK_NOFOLLOW, so symlinks
+ * (including a replaced temp root) are never followed and path races cannot
+ * redirect deletion outside the directory that was validated. */
+static int remove_contents(int rootfd) {
+  int scanfd = dup(rootfd);
+  if (scanfd < 0) {
+    return -1;
   }
-  return unlink(path);
+  DIR *dir = fdopendir(scanfd);
+  if (dir == NULL) {
+    close(scanfd);
+    return -1;
+  }
+
+  int rc = 0;
+  struct dirent *entry;
+  errno = 0;
+  while ((entry = readdir(dir)) != NULL) {
+    if (strcmp(entry->d_name, ".") == 0 ||
+        strcmp(entry->d_name, "..") == 0) {
+      errno = 0;
+      continue;
+    }
+    struct stat st;
+    if (fstatat(dirfd(dir), entry->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+      rc = -1;
+      break;
+    }
+    if (S_ISDIR(st.st_mode)) {
+      int sub = openat(dirfd(dir), entry->d_name,
+                       O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+      if (sub < 0) {
+        rc = -1;
+        break;
+      }
+      if (remove_contents(sub) != 0) {
+        rc = -1;
+      }
+      close(sub);
+      if (rc == 0 && unlinkat(dirfd(dir), entry->d_name, AT_REMOVEDIR) != 0) {
+        rc = -1;
+        break;
+      }
+    } else if (unlinkat(dirfd(dir), entry->d_name, 0) != 0) {
+      rc = -1;
+      break;
+    }
+    errno = 0;
+  }
+  if (errno != 0) {
+    rc = -1;
+  }
+  closedir(dir);
+  return rc;
 }
 
 static int remove_tree(const char *path) {
-  return nftw(path, remove_entry, 16, FTW_DEPTH | FTW_PHYS);
+  const char *slash = strrchr(path, '/');
+  if (slash == NULL || slash == path || slash[1] == '\0') {
+    errno = EINVAL;
+    return -1;
+  }
+  size_t parent_len = (size_t)(slash - path);
+  char *parent_path = malloc(parent_len + 1);
+  if (parent_path == NULL) {
+    return -1;
+  }
+  memcpy(parent_path, path, parent_len);
+  parent_path[parent_len] = '\0';
+  const char *base = slash + 1;
+
+  int parent_fd = open(parent_path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+  free(parent_path);
+  if (parent_fd < 0) {
+    return -1;
+  }
+  struct stat parent_st;
+  if (fstat(parent_fd, &parent_st) != 0 || !S_ISDIR(parent_st.st_mode)) {
+    close(parent_fd);
+    errno = EPERM;
+    return -1;
+  }
+
+  int fd = openat(parent_fd, base, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+  if (fd < 0) {
+    close(parent_fd);
+    return -1;
+  }
+  struct stat st;
+  if (fstat(fd, &st) != 0 || !S_ISDIR(st.st_mode) ||
+      st.st_uid != geteuid() || (st.st_mode & 0777) != 0700) {
+    close(fd);
+    close(parent_fd);
+    errno = EPERM;
+    return -1;
+  }
+  int rc = remove_contents(fd);
+  close(fd);
+  if (rc == 0) {
+    /* Re-check that the name still resolves to the exact directory we
+     * emptied before removing it. Same-UID concurrent replacement after this
+     * check is outside the threat model (the wrapper owns the 0700 dir). */
+    struct stat check_st;
+    if (fstatat(parent_fd, base, &check_st, AT_SYMLINK_NOFOLLOW) != 0 ||
+        !S_ISDIR(check_st.st_mode) || check_st.st_dev != st.st_dev ||
+        check_st.st_ino != st.st_ino) {
+      errno = ESTALE;
+      rc = -1;
+    } else if (unlinkat(parent_fd, base, AT_REMOVEDIR) != 0) {
+      rc = -1;
+    }
+  }
+  close(parent_fd);
+  return rc;
 }
 
-/* The wrapper always passes its own private mktemp dir; still refuse anything
- * that is not an absolute path or that could reach the filesystem root. */
+/* The wrapper always passes its own private mktemp dir under a system temp
+ * root. Restrict cleanup to those known shapes as defense in depth against a
+ * malformed invocation deleting an arbitrary tree. */
 static int validate_cleanup_path(const char *path) {
-  return path != NULL && path[0] == '/' && strcmp(path, "/") != 0 &&
-         strcmp(path, "/private") != 0 && strcmp(path, "/private/tmp") != 0;
+  if (path == NULL || path[0] != '/' || strcmp(path, "/") == 0) {
+    return 0;
+  }
+  if (strncmp(path, "/private/var/folders/", 21) != 0 &&
+      strncmp(path, "/private/tmp/", 13) != 0) {
+    return 0;
+  }
+  if (strstr(path, "/..") != NULL || strstr(path, "/./") != NULL) {
+    return 0;
+  }
+  const char *base = strrchr(path, '/');
+  if (base == NULL || base[1] == '\0') {
+    return 0;
+  }
+  base++;
+  return strncmp(base, "pi-cloud.", 9) == 0 ||
+         strncmp(base, "pi-free.", 8) == 0 ||
+         strncmp(base, "claude-cloud.", 13) == 0;
 }
 
 int main(int argc, char **argv) {
@@ -151,8 +271,6 @@ int main(int argc, char **argv) {
     return 1;
   }
   if (child_pid == 0) {
-    /* Child: hand the process back to the caller's signal environment, then
-     * exec the command (sandbox-exec), which execs the agent binary. */
     child_pid = -1;
     restore_default_dispositions();
     (void)restore_signal_mask(&orig_mask);
@@ -161,8 +279,6 @@ int main(int argc, char **argv) {
     _exit(127);
   }
 
-  /* Parent: resume normal signal delivery; pending startup signals (which
-   * arrived while blocked) are now delivered and forwarded to the child. */
   if (restore_signal_mask(&orig_mask) != 0) {
     perror("sigprocmask");
     /* Fail closed but keep waiting so the child is not orphaned. */

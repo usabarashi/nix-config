@@ -86,11 +86,14 @@
        file-write*
   (subpath (param "TARGET_DIR")))
 
-;; Free-tier runtime configuration (the independent minimal free-tier.json,
-;; model allowlist, signed/pinned manifest, commands/tools/skills) is deployed
-;; as immutable Nix store content and read here.
+;; Free-tier runtime configuration (settings.json and mcp.json) is copied from
+;; immutable Nix-store content into the dedicated runtime root by the wrapper
+;; at each launch; the copies are readable here. settings.json stays writable
+;; for Pi's runtime metadata (and is refreshed on the next launch); mcp.json is
+;; denied write below because it defines launchable external processes.
 (allow file-read*
   (literal (param "AGENT_CONFIG_FILE"))
+  (literal (param "AGENT_MCP_FILE"))
   (subpath (param "AGENT_COMMANDS_DIR"))
   (subpath (param "AGENT_TOOLS_DIR"))
   (subpath (param "AGENT_SKILLS_DIR"))
@@ -117,7 +120,8 @@
   (subpath (param "AGENT_AUX_STATE_DIR"))
   (subpath (param "AGENT_CACHE_DIR")))
 (deny file-write*
-  (literal (param "AGENT_AUTH_FILE")))
+  (literal (param "AGENT_AUTH_FILE"))
+  (literal (param "AGENT_MCP_FILE")))
 
 ;; The wrapper creates a private per-invocation temporary directory (0700) and
 ;; pins Chrome's user-data inside it. Parent metadata is enough to traverse to

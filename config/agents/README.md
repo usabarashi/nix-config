@@ -8,7 +8,7 @@ Seatbelt (`sandbox-exec`) profiles for agent runtimes. Selected by the
 
 | Profile | Network | Filesystem | Use case |
 |---------|---------|------------|----------|
-| `cloud-restricted.sb` | Remote TCP 443 + TCP 4318 (OTel collector) + DNS TCP/UDP 53 + loopback TCP (all ports) + Nix and voicevox daemon UNIX sockets | Project + Claude/Pi state/cache read-write; OS/Nix runtime, `/nix/store`, and gcloud ADC read-only; everything else denied | Default for claude and pi (paid cloud models: Claude, OpenCode Go, ChatGPT, Vertex AI, Cursor, local llama.cpp) |
+| `cloud-restricted.sb` | Remote TCP 443 + TCP 4318 (OTel collector) + DNS TCP/UDP 53 + loopback TCP (all ports) + Nix and voicevox daemon UNIX sockets | Project + Claude/Pi state/cache read-write; OS/Nix runtime, `/nix/store`, and gcloud ADC read-only; everything else denied | Default for claude and pi (paid cloud models: Claude, OpenCode Go, Fireworks, ChatGPT, Vertex AI, Cursor, local llama.cpp) |
 | `free-tier.sb` | Remote TCP 443 + TCP 4318 (OTel collector) + loopback TCP (all ports) | Project + a dedicated free-tier runtime read-write; immutable free-tier `auth.json` (read-only); NO Keychain, `~/.config/gh`, `~/.gitconfig`, paid auth | Pi free-tier cloud providers (Google/Groq/OpenRouter no-cost) |
 
 `strict-closed.sb` and the unrestricted `permissive-open.sb` have both been
@@ -334,8 +334,8 @@ gain of an in-session edit → build → verify loop.
   home-manager renders the guard shim with `${pkgs.nix}`'s path and version
   embedded, so the sandbox cannot repoint the shim's real binary through the
   environment. The shim fails closed when the pinned binary's `nix --version`
-  does not start with the baked-in option-table version stamp (the stamp and
-  table must be regenerated together when bumping the pin).
+  does not exactly equal the baked-in option-table version stamp (the stamp
+  and table must be regenerated together when bumping the pin).
 - **Store reuse is best-effort.** `/nix/store` persists built outputs across
   sessions, but the weekly `nix gc` may collect unrooted results; cross-session
   build reuse is expected on most invocations, not guaranteed.
@@ -351,7 +351,10 @@ Claude's paths onto the profile parameters so behavior is preserved:
 
 - `~/.claude` → `AGENT_CONFIG_DIR` (read) and `AGENT_STATE_DIR` /
   `AGENT_AUX_STATE_DIR` (write): settings, skills, commands, agents, scripts
-  and the installed seatbelt copies stay read/write.
+  and the installed seatbelt copies stay accessible. The wrapper realpaths the
+  repo-backed symlinks (`settings.json`, `CLAUDE.md`, `commands/`, `skills/`,
+  `agents/`, `scripts/`) and grants each resolved target read access, because
+  Seatbelt matches the resolved path when Claude runs outside this repo.
 - `~/.cache/claude` → `AGENT_CACHE_DIR` (read/write).
 - `~/.claude.json` → `AGENT_CLAUDE_JSON` (read/write; Claude's global state /
   MCP wiring such as Serena). The pi wrapper passes an inert path inside its
@@ -362,6 +365,10 @@ Claude's paths onto the profile parameters so behavior is preserved:
 Authentication and credentials: the dedicated GitHub agent PAT is provisioned
 from 1Password into the ephemeral `GH_CONFIG_DIR` (fail-closed, same env
 overrides), and inherited GitHub token environment variables are scrubbed. The
+`deny-check.sh` PreToolUse hook is a defense-in-depth string matcher for
+ordinary agent mistakes, not a shell parser or security boundary; Seatbelt,
+the PATH shims, and Claude Code's own permission checks are the enforcement
+layers. The
 1Password CLI is exec-denied here as well. `/usr/bin/security` is NOT
 exec-denied — `claude` (claude-code-bin) requires it to launch at all,
 unconditionally and regardless of auth method (see "Accepted tradeoffs" under
@@ -377,11 +384,15 @@ The `pi` wrapper (`packages/pi-sandboxed`) also defaults to
   `skills/`, `prompts/`, `extensions/` directories are out-of-store symlinks
   into this repo; the wrapper realpaths each managed input before launching,
   because Seatbelt matches the RESOLVED path (a `subpath` grant does not follow
-  a symlink out of the granted tree). The repo-backed config is therefore
-  read-only inside the sandbox, while Pi's runtime state under `~/.pi/agent`
+  a symlink out of the granted tree). The repo-backed config is read-only
+  through the config-dir grant, while Pi's runtime state under `~/.pi/agent`
   (`auth.json`, sessions, installed packages, logs) and `~/.cache/pi` are
-  read+write. Vertex AI uses the shared gcloud ADC grant (`~/.config/gcloud`,
-  read-only; see "Accepted tradeoffs").
+  read+write. When `TARGET_DIR` contains this repository (the common case when
+  working on nix-config itself), the `TARGET_DIR` write grant also covers the
+  repo-backed config files, so an agent editing this repo can modify the
+  harness configuration; the read-only guarantee applies to projects outside
+  this checkout. Vertex AI uses the shared gcloud ADC grant
+  (`~/.config/gcloud`, read-only; see "Accepted tradeoffs").
 - **Node.js/npm is confined to the wrapper's PATH** (`packages/pi-sandboxed`
   adds `pkgs.nodejs_22`), so Pi's package installer can fetch provider
   extensions (e.g. `@rahularya01/pi-cursor`) without adding Node to
@@ -420,10 +431,14 @@ Deny-default, modeled on `cloud-restricted.sb` with the following differences:
   store); `trustd` and SystemConfiguration services are kept for HTTPS.
 - **No `~/.config/gh/*`, no `~/.gitconfig`.**
 - **No paid auth / isolated runtime.** The wrapper redirects Pi's runtime into
-  a **dedicated free-tier root** (`~/.local/share/pi-free`), populated from an
-  independent minimal config deployed as immutable Nix-store content:
-  `enabledModels` limited to the free-tier providers, and only the
-  `chrome-devtools` MCP. The credentials file (`agent/auth.json`) is
+  a **dedicated free-tier root** (`~/.local/share/pi-free`), populated at each
+  launch from an independent minimal config stored as immutable Nix-store
+  content: `enabledModels` limited to the free-tier providers, and only the
+  `chrome-devtools` MCP. The copied `settings.json` / `mcp.json` live inside
+  the writable runtime root and are refreshed from the Nix store on the next
+  launch; `settings.json` stays writable for Pi's runtime metadata, while
+  `mcp.json` is denied write during the session (it defines launchable
+  external processes). The credentials file (`agent/auth.json`) is
   provisioned **outside the sandbox** with only free-tier static API keys and
   is **immutable during the session** (the profile denies writes to it).
 - **Exec deny + PATH exclusion**: `ssh`, `scp`, `sftp`, `gh`, `curl`, `wget`,

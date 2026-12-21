@@ -1,8 +1,8 @@
 {
   "$schema": "https://pi.dev/schemas/settings.schema.json",
   "enableAnalytics": false,
-  "defaultProvider": "opencode-go",
-  "defaultModel": "deepseek-v4.1-flash",
+  "defaultProvider": "fireworks",
+  "defaultModel": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast",
   "hideThinkingBlock": true,
   "defaultTools": [
     "+codemode"
@@ -12,11 +12,12 @@
     "openai/*",
     "google-vertex/*",
     "llamacpp-local/*",
-    "cursor/*"
+    "cursor/*",
+    "fireworks/**"
   ],
   "packages": [
     "npm:@rahularya01/pi-cursor@1.4.39",
-    "npm:pi-advisor-flow@0.18.2",
+    "npm:pi-advisor-flow@0.19.0",
     "npm:pi-goal-moonland@0.2.0"
   ],
   "compaction": {

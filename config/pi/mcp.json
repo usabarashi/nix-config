@@ -19,6 +19,10 @@
         "--no-performance-crux"
       ],
       "timeout": 120
+    },
+    "home-agents": {
+      "url": "https://home-agents-mcp-public.usabarashi.net/mcp",
+      "timeout": 180
     }
   }
 }

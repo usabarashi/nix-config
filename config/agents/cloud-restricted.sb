@@ -141,16 +141,20 @@
   (subpath (param "TARGET_DIR")))
 
 ;; Each wrapper supplies only the paths its agent needs. Configuration is
-;; read-only; state, cache and the per-invocation temp dir are writable. (The
-;; claude wrapper maps AGENT_CONFIG_DIR and AGENT_STATE_DIR/AUX to the same
-;; ~/.claude, so that tree is read+write in claude sessions, as in the former
-;; claude-code.sb.)
+;; read-only through the config grants; state, cache and the per-invocation
+;; temp dir are writable. When TARGET_DIR contains this repository, its
+;; read/write grant also covers the repo-backed config files. The claude
+;; wrapper maps AGENT_CONFIG_DIR and AGENT_STATE_DIR/AUX to the same ~/.claude,
+;; so that tree is read+write in claude sessions.
 (allow file-read*
   (subpath (param "AGENT_CONFIG_DIR"))
   (literal (param "AGENT_CONFIG_FILE"))
+  (literal (param "AGENT_CLAUDE_MD"))
   (subpath (param "AGENT_COMMANDS_DIR"))
   (subpath (param "AGENT_TOOLS_DIR"))
   (subpath (param "AGENT_SKILLS_DIR"))
+  (subpath (param "AGENT_AGENTS_DIR"))
+  (subpath (param "AGENT_SCRIPTS_DIR"))
   (subpath (param "AGENT_STATE_DIR"))
   (subpath (param "AGENT_AUX_STATE_DIR"))
   (subpath (param "AGENT_CACHE_DIR"))

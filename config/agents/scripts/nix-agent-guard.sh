@@ -15,7 +15,7 @@
 # the daemon protocol directly, bypasses this shim entirely. Documented in
 # config/agents/README.md.
 #
-# Policy (v1, curated for Nix 2.34.x):
+# Policy:
 #   * Subcommands: build, eval, fmt, develop, print-dev-env,
 #     flake check, flake update, flake show, plus informational
 #     --version / --help. `run`, `flake lock`, and everything unknown are
@@ -68,9 +68,6 @@ die() {
   exit 1
 }
 
-# ---------------------------------------------------------------------------
-# 1. Pinned Nix values (embedded at deployment time) + wrapper environment.
-# ---------------------------------------------------------------------------
 NIX_REAL="@NIX_REAL_PATH@"
 EXPECTED_VER="@NIX_VERSION_STAMP@"
 TARGET_DIR="${AGENT_TARGET_DIR:-}"
@@ -92,27 +89,15 @@ if [ ! -x "$NIX_REAL" ]; then
   die "pinned nix binary is not executable: $NIX_REAL"
 fi
 
-# ---------------------------------------------------------------------------
-# 2. Version gate for the option table. Fail closed on mismatch.
-# ---------------------------------------------------------------------------
 # `nix --version` prints "nix (Nix) 2.34.7": the version is field 3.
 ACTUAL_VER="$("$NIX_REAL" --version 2>/dev/null | awk '{print $3}')" || ACTUAL_VER=""
 if [ -z "$ACTUAL_VER" ]; then
   die "could not read pinned nix version"
 fi
-case "$ACTUAL_VER" in
-  "$EXPECTED_VER"*) ;;
-  *)
-    die "pinned nix version $ACTUAL_VER does not match the guard option-table stamp $EXPECTED_VER; update nix-agent-guard.sh"
-    ;;
-esac
+if [ "$ACTUAL_VER" != "$EXPECTED_VER" ]; then
+  die "pinned nix version $ACTUAL_VER does not match the guard option-table stamp $EXPECTED_VER; update nix-agent-guard.sh"
+fi
 
-# ---------------------------------------------------------------------------
-# 3. Scrub untrusted Nix configuration and redirect state to the ephemeral
-#    per-invocation temp tree (nix-only; other processes are not affected).
-#    System config (/etc/nix/nix.conf) is still read and supplies
-#    experimental-features and trusted keys.
-# ---------------------------------------------------------------------------
 unset NIX_CONFIG NIX_USER_CONF_FILES NIX_CONF_DIR NIX_PATH 2>/dev/null || true
 unset NIX_CONFIG_HOME NIX_STATE_HOME NIX_CACHE_HOME NIX_DATA_HOME 2>/dev/null || true
 unset NIX_REGISTRY XDG_CONFIG_DIRS 2>/dev/null || true
@@ -122,9 +107,6 @@ export NIX_STATE_HOME="$TMP_DIR/nix/state"
 export NIX_CACHE_HOME="$TMP_DIR/nix/cache"
 mkdir -p "$NIX_CONFIG_HOME" "$NIX_STATE_HOME" "$NIX_CACHE_HOME"
 
-# ---------------------------------------------------------------------------
-# 4. Argument grammar.
-# ---------------------------------------------------------------------------
 ATTRPATH_RE='^[A-Za-z0-9][A-Za-z0-9._-]*$'
 # Flake input paths for `nix flake update` positionals are `/`-separated
 # attribute-name segments (`nixpkgs`, `dep/child`, `a/b/c`). Each segment has
@@ -132,7 +114,6 @@ ATTRPATH_RE='^[A-Za-z0-9][A-Za-z0-9._-]*$'
 # paths, leading/trailing/doubled slashes, and `.`/`..` segments.
 INPUT_PATH_RE='^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$'
 
-# is_flake_ref <arg>: 0 if the arg is an accepted installable spelling.
 is_flake_ref() {
   local a="$1"
   case "$a" in
@@ -177,8 +158,6 @@ flake_root_from() {
   return 1
 }
 
-# validate_workspace_flake: the current directory must be inside TARGET_DIR
-# and the enclosing flake root must be exactly TARGET_DIR.
 validate_workspace_flake() {
   local cwd root
   cwd="$(pwd -P 2>/dev/null)" || die "cannot resolve working directory"
@@ -223,7 +202,6 @@ validate_target_path() {
   esac
 }
 
-# option_allowed <cmd> <flag>: 0 if flag is on the per-command allowlist.
 option_allowed() {
   local cmd="$1" flag="$2"
   case "$cmd:$flag" in
@@ -257,7 +235,6 @@ option_allowed() {
   esac
 }
 
-# consume_value <cmd> <flag>: print "consume" if the flag takes one value.
 flag_takes_value() {
   case "${1:-}:${2:-}" in
     develop:--keep-env-var | develop:--unset-env-var)
@@ -272,9 +249,6 @@ flag_takes_value() {
   esac
 }
 
-# ---------------------------------------------------------------------------
-# 5. Dispatch.
-# ---------------------------------------------------------------------------
 out=()
 if [ "$#" -eq 0 ]; then
   die "REPL mode is not allowed; pass an explicit subcommand"
@@ -313,7 +287,6 @@ case "$CMD" in
     ;;
 esac
 
-# Per-command option allowlist key for option_allowed/flag_takes_value.
 CKEY="$CMD"
 [ "$CMD" = "flake" ] && CKEY="flake-$1"
 
@@ -345,8 +318,6 @@ installables=0
 payload_started=0
 options_ended=0
 
-# append_operand: validate and append a positional operand. After `--` the
-# same validation applies — options are not options there.
 append_operand() {
     local operand="$1"
     if [ "$CMD" = "fmt" ]; then
@@ -355,12 +326,6 @@ append_operand() {
         return 0
     fi
     if [ "$CKEY" = "flake-update" ]; then
-        # `nix flake update` positionals are flake INPUT PATHS: a single input
-        # name or a `/`-separated path into a nested input (e.g. `dep/child`),
-        # not installables. Validate them as such so they cannot be absolute
-        # paths, flake refs, `..`/`.` traversal, or option-like tokens (the
-        # lock file itself is always the workspace flake.lock; --flake and
-        # lock-redirection options are not on the allowlist).
         if [[ ! "$operand" =~ $INPUT_PATH_RE ]]; then
             die "input path '$operand' is not allowed (expected a flake input path)"
         fi
@@ -368,8 +333,6 @@ append_operand() {
         return 0
     fi
     if [ "$CKEY" = "flake-check" ] || [ "$CKEY" = "flake-show" ]; then
-        # flake check/show take a flake URL, not an installable attrpath:
-        # only `.` (or omitted) is accepted, at most one.
         [ "$operand" = "." ] || die "nix flake takes only '.' as a positional reference"
         installables=$((installables + 1))
         [ "$installables" -le 1 ] || die "nix flake accepts at most one positional reference"
@@ -406,9 +369,6 @@ while [ "$#" -gt 0 ]; do
 
     case "$arg" in
         --)
-            # End of options: subsequent tokens are operands (installables
-            # for non-fmt commands, formatter paths for fmt). A dash-prefixed
-            # token after `--` is an operand, not an option.
             out+=("$arg")
             options_ended=1
             ;;
@@ -431,9 +391,6 @@ while [ "$#" -gt 0 ]; do
                     continue
                     ;;
             esac
-            # Value-taking options must use the space form; the `=form` is
-            # rejected so `--set-env-var=NAME VALUE` cannot smuggle an extra
-            # token past validation.
             if [ "$has_eq" = "1" ] && [ "$(flag_takes_value "$CKEY" "$flag")" != "none" ]; then
                 die "option '$arg' must use the space-separated form"
             fi

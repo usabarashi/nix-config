@@ -20,6 +20,21 @@
           }
         }
       ]
+    },
+    "fireworks": {
+      "models": [
+        {
+          "id": "auto",
+          "name": "Nexus Auto",
+          "reasoning": true,
+          "input": ["text", "image"],
+          "contextWindow": 1048575,
+          "maxTokens": 131072,
+          "compat": {
+            "sendSessionAffinityHeaders": true
+          }
+        }
+      ]
     }
   }
 }
