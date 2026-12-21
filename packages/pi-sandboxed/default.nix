@@ -80,8 +80,11 @@ writeShellScriptBin "pi" ''
   AGENT_STATE_DIR="$HOME/.pi/agent"
   AGENT_AUX_STATE_DIR="$HOME/.pi/agent"
   AGENT_CACHE_DIR="$HOME/.cache/pi"
-  # Inert literal grant the shared profile expects; never created.
+  # Inert literal grants the shared profile expects; never created.
   AGENT_CLAUDE_JSON="$HOME/.pi/agent/.claude-json-inert"
+  AGENT_CLAUDE_MD="$HOME/.pi/agent/.claude-md-inert"
+  AGENT_AGENTS_DIR="$HOME/.pi/agent/.claude-agents-inert"
+  AGENT_SCRIPTS_DIR="$HOME/.pi/agent/.claude-scripts-inert"
   LAUNCH_DIR="$(pwd -P)"
   TARGET_DIR="$LAUNCH_DIR"
   unset AGENT_NIX_REAL_BIN AGENT_NIX_EXPECTED_VERSION AGENT_TARGET_DIR AGENT_TMP_DIR
@@ -289,6 +292,7 @@ writeShellScriptBin "pi" ''
           -D HOME_DIR="$HOME" \
           -D AGENT_CONFIG_DIR="$FREE_AGENT_DIR" \
           -D AGENT_CONFIG_FILE="$FREE_AGENT_DIR/settings.json" \
+          -D AGENT_MCP_FILE="$FREE_AGENT_DIR/mcp.json" \
           -D AGENT_COMMANDS_DIR="$FREE_AGENT_DIR/prompts" \
           -D AGENT_TOOLS_DIR="$FREE_AGENT_DIR/extensions" \
           -D AGENT_SKILLS_DIR="$FREE_AGENT_DIR/skills" \
@@ -435,8 +439,10 @@ writeShellScriptBin "pi" ''
           case "$GH_TOKEN" in
               ""|*[!A-Za-z0-9_]*) GH_TOKEN="" ;;
               *)
-                  umask 077
-                  printf 'github.com:\n    oauth_token: %s\n    user: %s\n    git_protocol: https\n' "$GH_TOKEN" "$GH_USER" > "$GH_AGENT_DIR/hosts.yml"
+                  (
+                      umask 077
+                      printf 'github.com:\n    oauth_token: %s\n    user: %s\n    git_protocol: https\n' "$GH_TOKEN" "$GH_USER" > "$GH_AGENT_DIR/hosts.yml"
+                  )
                   # Verify the pinned gh resolves OUR staged token (local lookup
                   # only): a bare success is not enough, gh would fall back to the
                   # macOS keyring.
@@ -504,9 +510,12 @@ writeShellScriptBin "pi" ''
       -D HOME_DIR="$HOME" \
       -D AGENT_CONFIG_DIR="$AGENT_CONFIG_DIR" \
       -D AGENT_CONFIG_FILE="$AGENT_CONFIG_FILE" \
+      -D AGENT_CLAUDE_MD="$AGENT_CLAUDE_MD" \
       -D AGENT_COMMANDS_DIR="$AGENT_COMMANDS_DIR" \
       -D AGENT_TOOLS_DIR="$AGENT_TOOLS_DIR" \
       -D AGENT_SKILLS_DIR="$AGENT_SKILLS_DIR" \
+      -D AGENT_AGENTS_DIR="$AGENT_AGENTS_DIR" \
+      -D AGENT_SCRIPTS_DIR="$AGENT_SCRIPTS_DIR" \
       -D AGENT_STATE_DIR="$AGENT_STATE_DIR" \
       -D AGENT_AUX_STATE_DIR="$AGENT_AUX_STATE_DIR" \
       -D AGENT_CACHE_DIR="$AGENT_CACHE_DIR" \

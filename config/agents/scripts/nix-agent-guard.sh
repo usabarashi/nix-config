@@ -100,12 +100,9 @@ ACTUAL_VER="$("$NIX_REAL" --version 2>/dev/null | awk '{print $3}')" || ACTUAL_V
 if [ -z "$ACTUAL_VER" ]; then
   die "could not read pinned nix version"
 fi
-case "$ACTUAL_VER" in
-  "$EXPECTED_VER"*) ;;
-  *)
-    die "pinned nix version $ACTUAL_VER does not match the guard option-table stamp $EXPECTED_VER; update nix-agent-guard.sh"
-    ;;
-esac
+if [ "$ACTUAL_VER" != "$EXPECTED_VER" ]; then
+  die "pinned nix version $ACTUAL_VER does not match the guard option-table stamp $EXPECTED_VER; update nix-agent-guard.sh"
+fi
 
 # ---------------------------------------------------------------------------
 # 3. Scrub untrusted Nix configuration and redirect state to the ephemeral

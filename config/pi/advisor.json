@@ -5,7 +5,7 @@
   "advisorJevTurnGateEveryTurns": 4,
   "advisorJevTurnGateNoulThreshold": 0.8,
   "advisorRedactSecrets": true,
-  "executor": "opencode-go/deepseek-v4.1-flash",
+  "executor": "fireworks/accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast",
   "advisorJevTransport": "typesafe",
   "advisorOutcomeLogging": false
 }

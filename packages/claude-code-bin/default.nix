@@ -4,10 +4,10 @@
   stdenvNoCC,
 }:
 let
-  version = "2.1.346";
+  version = "2.1.353";
   src = fetchurl {
     url = "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/${version}/darwin-arm64/claude";
-    hash = "sha256-ZfTztscy5CB9KuwzpWJC99VhdN5THHasesWvQC3GITY=";
+    hash = "sha256-xLWWXdvFoEjwMOSk/8ev5XLIXeET7K8m8e0dvisSXeU=";
   };
 in
 stdenvNoCC.mkDerivation {

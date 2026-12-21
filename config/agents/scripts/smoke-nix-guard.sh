@@ -216,6 +216,17 @@ set -e
 [ "$st" -ne 0 ] || fail "version mismatch was not rejected"
 pass "version-gate fails closed on stamp mismatch"
 
+# A prefix-only match (2.34.70 vs stamp 2.34.7) must not be accepted.
+sed 's/2\.34\.7/2.34.70/' "$TMP/mock-nix" > "$TMP/mock-nix-70"
+chmod +x "$TMP/mock-nix-70"
+render_guard "$TMP/guard-prefixver" "$TMP/mock-nix-70" "2.34.7"
+set +e
+(cd "$TMP/ws" && bash "$TMP/guard-prefixver" --version) >/dev/null 2>&1
+st=$?
+set -e
+[ "$st" -ne 0 ] || fail "version prefix match was not rejected"
+pass "version-gate rejects prefix-only version match"
+
 # A rendered pin that is missing at runtime fails closed.
 render_guard "$TMP/guard-badpath" "$TMP/no-such-nix" "2.34.7"
 set +e

@@ -42,7 +42,13 @@ in
   # models.json, skills/, prompts/, extensions/, ...). Pi rewrites
   # ~/.pi/agent/settings.json on /settings; the atomic write follows the leaf
   # symlink into this repo, so the managed file is the dotfiles-style source of
-  # truth.
+  # truth. pi-advisor-flow instead saves advisor.json with a temp-file rename,
+  # which replaces the leaf symlink with a regular file; config/pi/advisor.json
+  # is the declarative source of truth, so sync intentional runtime
+  # /advisor-settings changes back into it (temporary outage workarounds stay
+  # out of the repo). The entry below sets force = true, so the next Home
+  # Manager activation replaces the regular file with the declarative symlink
+  # and discards unsynced runtime changes.
   #
   # Inside the sandbox these symlinks resolve into this repo, so the wrapper
   # realpaths each managed input and grants the resolved path; the config files
@@ -55,8 +61,12 @@ in
   # @rahularya01/pi-cursor extension with /login cursor (it can also reuse an
   # existing Cursor app/CLI login). Credentials live in agent-owned state
   # (auth.json / Cursor Keychain). Use `pi --no-sandbox` for the one-time
-  # browser logins. models.json only declares the local llama.cpp endpoint
-  # (llamacpp-local), which Pi does not ship in its catalog.
+  # browser logins. Fireworks uses Pi's built-in `fireworks` provider:
+  # either `/login fireworks` (stores the fw_ key in auth.json) or export
+  # FIREWORKS_API_KEY in the environment. models.json only declares what Pi
+  # does not ship in its catalog:
+  # the local llama.cpp endpoint (llamacpp-local) and Fireworks Nexus Auto
+  # (`auto` under the built-in fireworks provider, for Nexus accounts).
   home.file = {
     ".pi/agent/settings.json" = {
       source = config.lib.file.mkOutOfStoreSymlink "${repoPath}/config/pi/settings.json";
@@ -70,8 +80,8 @@ in
       source = config.lib.file.mkOutOfStoreSymlink "${repoPath}/config/pi/models.json";
       force = true;
     };
-    # pi-advisor-flow (Claude-Code-advisor equivalent): executor = OpenCode Go
-    # DeepSeek V4.1 Flash, advisor = the frontier GPT.
+    # pi-advisor-flow (Claude-Code-advisor equivalent): executor = Fireworks
+    # DeepSeek V4.1 Flash, advisor = GPT-6.3 Astra.
     ".pi/agent/advisor.json" = {
       source = config.lib.file.mkOutOfStoreSymlink "${repoPath}/config/pi/advisor.json";
       force = true;

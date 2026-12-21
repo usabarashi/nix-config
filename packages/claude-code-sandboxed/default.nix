@@ -48,6 +48,9 @@ writeShellScriptBin "claude" ''
   AGENT_COMMANDS_DIR="$HOME/.claude/commands"
   AGENT_TOOLS_DIR="$HOME/.claude"
   AGENT_SKILLS_DIR="$HOME/.claude/skills"
+  AGENT_CLAUDE_MD="$HOME/.claude/CLAUDE.md"
+  AGENT_AGENTS_DIR="$HOME/.claude/agents"
+  AGENT_SCRIPTS_DIR="$HOME/.claude/scripts"
   AGENT_STATE_DIR="$HOME/.claude"
   AGENT_AUX_STATE_DIR="$HOME/.claude"
   AGENT_CACHE_DIR="$HOME/.cache/claude"
@@ -248,8 +251,10 @@ writeShellScriptBin "claude" ''
                   GH_TOKEN=""
                   ;;
               *)
-                  umask 077
-                  printf 'github.com:\n    oauth_token: %s\n    user: %s\n    git_protocol: https\n' "$GH_TOKEN" "$GH_USER" > "$GH_AGENT_DIR/hosts.yml"
+                  (
+                      umask 077
+                      printf 'github.com:\n    oauth_token: %s\n    user: %s\n    git_protocol: https\n' "$GH_TOKEN" "$GH_USER" > "$GH_AGENT_DIR/hosts.yml"
+                  )
                   # Verify the pinned gh actually resolves OUR staged token (local lookup
                   # only, no network): capture the token it prints and require an
                   # exact match. A bare success is not enough — gh falls back to
@@ -339,6 +344,24 @@ writeShellScriptBin "claude" ''
   fi
   AGENT_SKILLS_DIR="$(${coreutils}/bin/realpath "$AGENT_SKILLS_DIR")"
 
+  if [ ! -e "$AGENT_CLAUDE_MD" ]; then
+      echo "Error: managed CLAUDE.md missing: $AGENT_CLAUDE_MD" >&2
+      exit 1
+  fi
+  AGENT_CLAUDE_MD="$(${coreutils}/bin/realpath "$AGENT_CLAUDE_MD")"
+
+  if [ ! -e "$AGENT_AGENTS_DIR" ]; then
+      echo "Error: managed agents dir missing: $AGENT_AGENTS_DIR" >&2
+      exit 1
+  fi
+  AGENT_AGENTS_DIR="$(${coreutils}/bin/realpath "$AGENT_AGENTS_DIR")"
+
+  if [ ! -e "$AGENT_SCRIPTS_DIR" ]; then
+      echo "Error: managed scripts dir missing: $AGENT_SCRIPTS_DIR" >&2
+      exit 1
+  fi
+  AGENT_SCRIPTS_DIR="$(${coreutils}/bin/realpath "$AGENT_SCRIPTS_DIR")"
+
   case " $* " in
       *" --version "*|*" --help "*|*" -h "*) ;;
       *)
@@ -358,9 +381,12 @@ writeShellScriptBin "claude" ''
       -D HOME_DIR="$HOME" \
       -D AGENT_CONFIG_DIR="$AGENT_CONFIG_DIR" \
       -D AGENT_CONFIG_FILE="$AGENT_CONFIG_FILE" \
+      -D AGENT_CLAUDE_MD="$AGENT_CLAUDE_MD" \
       -D AGENT_COMMANDS_DIR="$AGENT_COMMANDS_DIR" \
       -D AGENT_TOOLS_DIR="$AGENT_TOOLS_DIR" \
       -D AGENT_SKILLS_DIR="$AGENT_SKILLS_DIR" \
+      -D AGENT_AGENTS_DIR="$AGENT_AGENTS_DIR" \
+      -D AGENT_SCRIPTS_DIR="$AGENT_SCRIPTS_DIR" \
       -D AGENT_STATE_DIR="$AGENT_STATE_DIR" \
       -D AGENT_AUX_STATE_DIR="$AGENT_AUX_STATE_DIR" \
       -D AGENT_CACHE_DIR="$AGENT_CACHE_DIR" \
