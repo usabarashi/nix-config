@@ -5,6 +5,7 @@ set -euo pipefail
 
 SWITCH_TO="@switchTo@"
 PORT=18080
+UPSTREAM_PORT=18081
 
 # PID-keyed warmup marker. First request after server start pays a one-time
 # cost (Metal pipeline compile, mmap'd weights page in from SSD) that makes
@@ -13,7 +14,7 @@ PORT=18080
 WARMUP_MARKER="/tmp/llama-server-warmup.${UID}"
 
 get_pid() {
-    lsof -tiTCP:$PORT -sTCP:LISTEN 2>/dev/null | head -1 || true
+    lsof -tiTCP:$UPSTREAM_PORT -sTCP:LISTEN 2>/dev/null | head -1 || true
 }
 
 probe_health() {
@@ -31,13 +32,13 @@ is_running() {
 # Process exists (by command-line match) but health is not ready = transitioning.
 # Match on our own --port so an unrelated llama-server on another port cannot make
 # this report a transition that is not happening for this instance. The launcher
-# always passes `--port $PORT` as a separate argument (see switch-to.sh).
+# always passes `--port $UPSTREAM_PORT` as a separate argument (see switch-to.sh).
 # NOTE: `pgrep -f` matches the flattened command line, not a parsed argv, and a
 # server that stays unhealthy while alive shows "Starting..." forever (there is
 # no error state).
 is_transitioning() {
     [ "${HEALTH_CODE:-}" != "200" ] &&
-        pgrep -qf "(^|/)[l]lama-server[[:space:]]+(.*[[:space:]])?--port[[:space:]]+${PORT}([[:space:]]|$)" >/dev/null 2>&1
+        pgrep -qf "(^|/)[l]lama-server[[:space:]]+(.*[[:space:]])?--port[[:space:]]+${UPSTREAM_PORT}([[:space:]]|$)" >/dev/null 2>&1
 }
 
 get_cpu() {
@@ -84,6 +85,7 @@ if is_running; then
     if [ -n "$ALIAS" ]; then
         case "$ALIAS" in
              *qwen4*-ja-clean*) DISPLAY="QWEN4 35B JA" ; MEM="33.6 GiB GGUF" ;;
+            *gemma4*) DISPLAY="GEMMA4 26B A4B" ; MEM="13.4 GiB GGUF +1.1 mmproj" ;;
             *plamo*-en) DISPLAY="PLAMO 8B → EN" ; MEM="~8 GB" ;;
             *plamo*-ja-easy) DISPLAY="PLAMO 8B → EASY JA" ; MEM="~8 GB" ;;
             *plamo*-ja) DISPLAY="PLAMO 8B → JA" ; MEM="~8 GB" ;;
@@ -107,14 +109,16 @@ if is_running; then
     # Gray out the currently active model. The PLaMo direction is part of the
     # alias, so only the active direction is grayed out and the other one stays
     # selectable.
-    qwen4_ja_gray="" ; plamo_en_gray="" ; plamo_ja_gray="" ; plamo_easy_gray=""
+    qwen4_ja_gray="" ; gemma4_gray="" ; plamo_en_gray="" ; plamo_ja_gray="" ; plamo_easy_gray=""
     case "$ALIAS" in
         *qwen4*-ja-clean*) qwen4_ja_gray="color=gray" ;;
+        *gemma4*)       gemma4_gray="color=gray" ;;
         *plamo*-en)     plamo_en_gray="color=gray" ;;
         *plamo*-ja-easy) plamo_easy_gray="color=gray" ;;
         *plamo*-ja)     plamo_ja_gray="color=gray" ;;
     esac
     echo "Switch to Qwen4 35B JA (ja-clean) | bash=$SWITCH_TO param1=qwen4 terminal=false refresh=5s ${qwen4_ja_gray}"
+    echo "Switch to Gemma4 26B A4B | bash=$SWITCH_TO param1=gemma4 terminal=false refresh=5s ${gemma4_gray}"
     echo "Switch to PLaMo 8B → English | bash=$SWITCH_TO param1=plamo-en terminal=false refresh=5s ${plamo_en_gray}"
     echo "Switch to PLaMo 8B → 日本語 | bash=$SWITCH_TO param1=plamo-ja terminal=false refresh=5s ${plamo_ja_gray}"
     echo "Switch to PLaMo 8B → やさしい日本語 | bash=$SWITCH_TO param1=plamo-ja-easy terminal=false refresh=5s ${plamo_easy_gray}"
@@ -133,6 +137,7 @@ elif is_transitioning; then
     if [ -n "${PID:-}" ]; then stop_all=""; else stop_all="color=gray"; fi
     echo "Open Web UI (starting...) | href=http://127.0.0.1:${PORT} $all"
     echo "Start Qwen4 35B JA (ja-clean) | bash=$SWITCH_TO param1=qwen4 terminal=false refresh=5s $all"
+    echo "Start Gemma4 26B A4B | bash=$SWITCH_TO param1=gemma4 terminal=false refresh=5s $all"
     echo "Start PLaMo 8B → English | bash=$SWITCH_TO param1=plamo-en terminal=false refresh=5s $all"
     echo "Start PLaMo 8B → 日本語 | bash=$SWITCH_TO param1=plamo-ja terminal=false refresh=5s $all"
     echo "Start PLaMo 8B → やさしい日本語 | bash=$SWITCH_TO param1=plamo-ja-easy terminal=false refresh=5s $all"
@@ -144,6 +149,7 @@ else
     echo "Stopped"
     echo "---"
     echo "Start Qwen4 35B JA (ja-clean) | bash=$SWITCH_TO param1=qwen4 terminal=false refresh=5s"
+    echo "Start Gemma4 26B A4B | bash=$SWITCH_TO param1=gemma4 terminal=false refresh=5s"
     echo "Start PLaMo 8B → English | bash=$SWITCH_TO param1=plamo-en terminal=false refresh=5s"
     echo "Start PLaMo 8B → 日本語 | bash=$SWITCH_TO param1=plamo-ja terminal=false refresh=5s"
     echo "Start PLaMo 8B → やさしい日本語 | bash=$SWITCH_TO param1=plamo-ja-easy terminal=false refresh=5s"

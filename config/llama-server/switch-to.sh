@@ -1,34 +1,61 @@
 #!/bin/bash
-# Expands @llamaServer@ / @llamaServerQwen4@ at build time.
+# Expands @llamaServer@ / @llamaServerQwen4@ / @promptProxy@ / @python3@ at build time.
 set -euo pipefail
 
 LLAMA_BIN="@llamaServer@"
 # packages/llama-cpp-qwen4.nix = nixpkgs' build plus the Web UI date patch.
 LLAMA_BIN_QWEN4="@llamaServerQwen4@"
+PROMPT_PROXY_BIN="@promptProxy@"
+PYTHON3="@python3@"
+LOCK_FILE="$HOME/.cache/llama-server/switch-to.lock"
 
+# Hold a kernel flock for the script lifetime; released on exit or signal.
+if [ -z "${SWITCH_TO_LOCKED:-}" ]; then
+    mkdir -p "$(dirname "$LOCK_FILE")"
+    exec "$PYTHON3" -c '
+import fcntl, os, sys
+f = open(sys.argv[1], "w")
+try:
+    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    print("switch-to: another instance is running", file=sys.stderr)
+    sys.exit(1)
+os.dup2(f.fileno(), 3)
+os.set_inheritable(3, True)
+os.environ["SWITCH_TO_LOCKED"] = "1"
+os.execv(sys.argv[2], sys.argv[2:])
+' "$LOCK_FILE" "$0" "$@"
+fi
+
+# Public port (Web UI / Pi / SwiftBar); llama-server listens on UPSTREAM_PORT.
 PORT=18080
+UPSTREAM_PORT=18081
 LOG="$HOME/.cache/llama-server/llama-server.log"
 MAX_LOG_SIZE=104857600
 WEBUI_CONFIG="$HOME/.config/llama-server/webui.json"
 WEBUI_DEFAULTS="$HOME/.config/llama-server/webui-defaults.json"
+LLAMA_PID_FILE="$HOME/.cache/llama-server/llama-server.pid"
+PROXY_PID_FILE="$HOME/.cache/llama-server/llama-prompt-proxy.pid"
 BATCH=4096
 UBATCH=1024
 
 # PLaMo reads the first system message as translation `context`, so the plamo-*
-# cases pass their own instead of this default.
+# cases pass their own instead of this default. This is the static Web UI
+# default; the prompt proxy rewrites /props and chat requests with the current
+# date/time on every request.
 webui_config() {
     local system_message=${1:-}
     if [ -z "$system_message" ]; then
         system_message="Today is $(date '+%Y-%m-%d'). The current time is approximately $(date '+%H:%M'). Treat this as the current date and time for all references.
 
-Answer stable, well-established questions directly. For current or changing information, or a factual detail you would otherwise have to guess, use websearch_search if available. Use websearch_read_page, when available, if the snippets are insufficient. Cite only sources you actually consulted. If you cannot verify the answer because a tool is unavailable or the evidence is insufficient, say what remains unverified rather than guessing."
+You have web search tools. For current or changing information (news, weather, prices, recent events, software versions) or any factual detail you are unsure about or that may have changed, you MUST call websearch_search before answering. Use websearch_read_page when the snippets are insufficient. Never answer such questions from memory alone and never claim you cannot search the web while websearch_search is available. Cite only sources you actually consulted, including the source URL(s) from the search results. For stable, well-established facts, answer directly. If a tool is unavailable or the evidence is insufficient, say what remains unverified rather than guessing."
     fi
 
     mkdir -p "$(dirname "$WEBUI_CONFIG")"
     WEBUI_SYSTEM_MESSAGE="$system_message" \
         WEBUI_DEFAULTS_PATH="$WEBUI_DEFAULTS" \
         WEBUI_CONFIG_PATH="$WEBUI_CONFIG" \
-        /usr/bin/python3 -c "
+        "$PYTHON3" -c "
 import json, os
 
 defaults_path = os.environ['WEBUI_DEFAULTS_PATH']
@@ -64,19 +91,165 @@ rotate_log() {
     fi
 }
 
+process_start_time() {
+    LC_ALL=C TZ=UTC ps -p "$1" -o lstart= 2>/dev/null | sed 's/^ *//' || true
+}
+
+is_legacy_server_pid() {
+    local pid=$1 comm cmd
+    case "$pid" in
+        '' | 0* | *[!0-9]*) return 1 ;;
+    esac
+    kill -0 "$pid" 2>/dev/null || return 1
+    comm=$(ps -p "$pid" -o comm= 2>/dev/null || true)
+    case "$comm" in
+        */llama-server | llama-server) ;;
+        *) return 1 ;;
+    esac
+    cmd=$(ps -p "$pid" -o command= 2>/dev/null || true)
+    printf '%s\n' "$cmd" | grep -Eq -- "(^| )--port $PORT($| )"
+}
+
+is_managed_pid() {
+    local pid=$1 expected="" actual file
+    case "$pid" in
+        '' | 0* | *[!0-9]*) return 1 ;;
+    esac
+    kill -0 "$pid" 2>/dev/null || return 1
+    for file in "$LLAMA_PID_FILE" "$PROXY_PID_FILE"; do
+        [ -r "$file" ] || continue
+        if [ "$(head -1 "$file" 2>/dev/null || true)" = "$pid" ]; then
+            expected=$(sed -n '2p' "$file" 2>/dev/null || true)
+            break
+        fi
+    done
+    [ -n "$expected" ] || return 1
+    actual=$(process_start_time "$pid")
+    [ "$actual" = "$expected" ]
+}
+
 kill_server() {
-    local pids
-    pids=$(lsof -t -i :$PORT 2>/dev/null || true)
-    if [ -n "$pids" ]; then
-        kill -TERM $pids 2>/dev/null || true
+    local pids pid filtered="" alive file_pid pid_file
+    # Listeners only: `lsof -i :PORT` also matches browser client sockets.
+    pids=$(lsof -tiTCP:$PORT -tiTCP:$UPSTREAM_PORT -sTCP:LISTEN 2>/dev/null || true)
+    for pid in $pids; do
+        if is_managed_pid "$pid"; then
+            filtered="$filtered $pid"
+        elif is_legacy_server_pid "$pid"; then
+            echo "$(date) stopping legacy llama-server on port $PORT (pid $pid)" >> "$LOG"
+            filtered="$filtered $pid"
+        else
+            echo "ERROR: refusing to kill unrelated listener: $pid $(ps -p "$pid" -o command= 2>/dev/null || true)" >> "$LOG"
+        fi
+    done
+    for pid_file in "$LLAMA_PID_FILE" "$PROXY_PID_FILE"; do
+        [ -r "$pid_file" ] || continue
+        file_pid=$(head -1 "$pid_file" 2>/dev/null || true)
+        case "$file_pid" in
+            '' | 0* | *[!0-9]*) continue ;;
+        esac
+        if is_managed_pid "$file_pid"; then
+            case " $filtered " in
+                *" $file_pid "*) ;;
+                *) filtered="$filtered $file_pid" ;;
+            esac
+        fi
+    done
+    if [ -n "$filtered" ]; then
+        kill -TERM $filtered 2>/dev/null || true
         for i in $(seq 1 10); do
-            lsof -t -i :$PORT >/dev/null 2>&1 || return 0
+            alive=0
+            for pid in $filtered; do
+                kill -0 "$pid" 2>/dev/null && alive=1
+            done
+            [ "$alive" -eq 0 ] && break
             sleep 1
         done
-        pids=$(lsof -t -i :$PORT 2>/dev/null || true)
-        [ -n "$pids" ] && kill -9 $pids 2>/dev/null || true
-        sleep 1
+        for pid in $filtered; do
+            if kill -0 "$pid" 2>/dev/null && is_managed_pid "$pid"; then
+                kill -9 "$pid" 2>/dev/null || true
+            fi
+        done
     fi
+    rm -f "$LLAMA_PID_FILE" "$PROXY_PID_FILE"
+    sleep 1
+}
+
+ports_in_use() {
+    lsof -tiTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1 ||
+        lsof -tiTCP:$UPSTREAM_PORT -sTCP:LISTEN >/dev/null 2>&1
+}
+
+write_pid_file() {
+    local file=$1 pid=$2 start
+    PID_START_TIME=""
+    start=$(process_start_time "$pid")
+    if [ -z "$start" ]; then
+        echo "ERROR: failed to identify PID $pid" >> "$LOG"
+        return 1
+    fi
+    PID_START_TIME="$start"
+    if ! printf '%s\n%s\n' "$pid" "$start" > "$file"; then
+        echo "ERROR: failed to write PID file: $file" >> "$LOG"
+        return 1
+    fi
+}
+
+same_process() {
+    local pid=$1 expected=${2:-} ppid
+    case "$pid" in
+        '' | 0* | *[!0-9]*) return 1 ;;
+    esac
+    if [ -n "$expected" ]; then
+        [ "$(process_start_time "$pid")" = "$expected" ]
+        return
+    fi
+    is_managed_pid "$pid" && return 0
+    ppid=$(ps -p "$pid" -o ppid= 2>/dev/null | tr -d ' ' || true)
+    [ "$ppid" = "$$" ]
+}
+
+stop_pid() {
+    local pid=$1 expected=${2:-}
+    same_process "$pid" "$expected" || return 0
+    kill -TERM "$pid" 2>/dev/null || true
+    for i in $(seq 1 10); do
+        kill -0 "$pid" 2>/dev/null || return 0
+        sleep 0.5
+    done
+    if kill -0 "$pid" 2>/dev/null && same_process "$pid" "$expected"; then
+        kill -9 "$pid" 2>/dev/null || true
+    fi
+}
+
+start_proxy() {
+    local proxy_pid lsof_pids
+    PROMPT_PROXY_PORT="$PORT" \
+        PROMPT_PROXY_UPSTREAM="http://127.0.0.1:$UPSTREAM_PORT" \
+        nohup "$PROMPT_PROXY_BIN" --llama-prompt-proxy >> "$LOG" 2>&1 3>&- &
+    proxy_pid=$!
+    if ! write_pid_file "$PROXY_PID_FILE" "$proxy_pid"; then
+        stop_pid "$proxy_pid" "${PID_START_TIME:-}"
+        return 1
+    fi
+    for i in $(seq 1 25); do
+        lsof_pids=$(lsof -tiTCP:$PORT -sTCP:LISTEN 2>/dev/null || true)
+        if printf '%s\n' "$lsof_pids" | grep -Fxq "$proxy_pid"; then
+            return 0
+        fi
+        kill -0 "$proxy_pid" 2>/dev/null || break
+        sleep 0.2
+    done
+    echo "ERROR: prompt proxy failed to listen on $PORT" >> "$LOG"
+    stop_pid "$proxy_pid"
+    rm -f "$PROXY_PID_FILE"
+    return 1
+}
+
+stop_failed_upstream() {
+    local pid=$1 expected=${2:-}
+    stop_pid "$pid" "$expected"
+    rm -f "$LLAMA_PID_FILE"
 }
 
 # Chat model: satost112/Qwen4-35B-A3B-ja-clean (Skillbridge, Apache-2.0) — an
@@ -98,7 +271,7 @@ listener_pid() {
     local timeout=$1
     local tmp pid watchdog rc
     tmp=$(mktemp "${TMPDIR:-/tmp}/llama-port.XXXXXX")
-    ( lsof -tiTCP:$PORT -sTCP:LISTEN >"$tmp" 2>/dev/null ) & pid=$!
+    ( lsof -tiTCP:$UPSTREAM_PORT -sTCP:LISTEN >"$tmp" 2>/dev/null ) & pid=$!
     ( sleep "$timeout"; kill -TERM "$pid" 2>/dev/null ) & watchdog=$!
     rc=0
     wait "$pid" 2>/dev/null || rc=$?
@@ -116,6 +289,13 @@ listener_pid() {
         return 1
     fi
     return 2
+}
+
+warmup_fail() {
+    local msg=$1
+    echo "$(date) warmup: $msg" >> "$LOG"
+    kill_server
+    return 1
 }
 
 warmup_server() {
@@ -157,11 +337,11 @@ warmup_server() {
     done
     remaining=$((deadline - SECONDS))
     if [ "$remaining" -lt 1 ]; then
-        echo "$(date) warmup: timeout waiting for server (budget spent)" >> "$LOG"
+        warmup_fail "timeout waiting for server (budget spent)"
         return 1
     fi
     if [ -z "$pid" ]; then
-        echo "$(date) warmup: timeout waiting for server (no listener)" >> "$LOG"
+        warmup_fail "timeout waiting for server (no listener)"
         return 1
     fi
     read -r warmed_pid < "$WARMUP_MARKER" 2>/dev/null || true
@@ -177,14 +357,14 @@ warmup_server() {
     echo "$(date) warmup: sending request (pid $pid, cap ${chat_cap}s, ${remaining}s left)..." >> "$LOG"
     if curl --fail -sS --max-time "$chat_cap" -H "Content-Type: application/json" \
         -d '{"messages":[{"role":"system","content":"You are a helpful assistant."},{"role":"user","content":"Hello"}],"max_tokens":256,"temperature":0}' \
-        "http://127.0.0.1:$PORT/v1/chat/completions" >/dev/null 2>&1; then
+        "http://127.0.0.1:$PORT/v1/chat/completions" >/dev/null 2>&1 3>&-; then
         printf "%s\n" "$pid" > "$WARMUP_MARKER"
         echo "$(date) warmup: done" >> "$LOG"
         return 0
     fi
     remaining=$((deadline - SECONDS))
     if [ "$remaining" -lt 1 ]; then
-        echo "$(date) warmup: could not confirm server health (budget spent, pid $pid)" >> "$LOG"
+        warmup_fail "could not confirm server health (budget spent, pid $pid)"
         return 1
     fi
     lookup_cap=2
@@ -194,20 +374,20 @@ warmup_server() {
     lookup_rc=0
     found=$(listener_pid "$lookup_cap") || lookup_rc=$?
     if [ "$lookup_rc" -eq 2 ]; then
-        echo "$(date) warmup: could not confirm server health (lookup inconclusive, pid $pid)" >> "$LOG"
+        warmup_fail "could not confirm server health (lookup inconclusive, pid $pid)"
         return 1
     fi
     if [ "$lookup_rc" -eq 1 ]; then
-        echo "$(date) warmup: no listener on port $PORT after warmup (pid $pid)" >> "$LOG"
+        warmup_fail "no listener on port $UPSTREAM_PORT after warmup (pid $pid)"
         return 1
     fi
     if [ "$found" != "$pid" ]; then
-        echo "$(date) warmup: port $PORT is now held by pid ${found:-none}, not $pid" >> "$LOG"
+        warmup_fail "port $UPSTREAM_PORT is now held by pid ${found:-none}, not $pid"
         return 1
     fi
     remaining=$((deadline - SECONDS))
     if [ "$remaining" -lt 1 ]; then
-        echo "$(date) warmup: could not confirm server health (budget spent after lookup, pid $pid)" >> "$LOG"
+        warmup_fail "could not confirm server health (budget spent after lookup, pid $pid)"
         return 1
     fi
     probe_cap=2
@@ -218,7 +398,7 @@ warmup_server() {
         echo "$(date) warmup: request failed, server still healthy (pid $pid)" >> "$LOG"
         return 0
     fi
-    echo "$(date) warmup: server unhealthy after warmup request (pid $pid)" >> "$LOG"
+    warmup_fail "server unhealthy after warmup request (pid $pid)"
     return 1
 }
 
@@ -226,14 +406,22 @@ start_model() {
     local hf_repo=$1
     local alias=$2
     shift 2
-    kill_server
-    sleep 1
     mkdir -p "$(dirname "$LOG")"
-    rotate_log
     if ! webui_config "$SYSTEM_MESSAGE"; then
         echo "ERROR: failed to generate WebUI config" >> "$LOG"
         return 1
     fi
+    if [ ! -x "$PROMPT_PROXY_BIN" ]; then
+        echo "ERROR: prompt proxy not executable: $PROMPT_PROXY_BIN" >> "$LOG"
+        return 1
+    fi
+    kill_server
+    sleep 1
+    if ports_in_use; then
+        echo "ERROR: port $PORT or $UPSTREAM_PORT is still in use" >> "$LOG"
+        return 1
+    fi
+    rotate_log
     nohup "$LLAMA_BIN" \
         -hf "$hf_repo" \
         --alias "$alias" \
@@ -244,9 +432,19 @@ start_model() {
         --cache-reuse 0 --cache-ram 0 \
         --slot-save-path "$HOME/.cache/llama-server-slots" \
         --jinja \
-        --host 127.0.0.1 --port $PORT \
+        --host 127.0.0.1 --port $UPSTREAM_PORT \
         --webui-config-file "$WEBUI_CONFIG" \
-        >> "$LOG" 2>&1 &
+        >> "$LOG" 2>&1 3>&- &
+    local llama_pid=$!
+    if ! write_pid_file "$LLAMA_PID_FILE" "$llama_pid"; then
+        stop_failed_upstream "$llama_pid" "${PID_START_TIME:-}"
+        return 1
+    fi
+    local llama_start="$PID_START_TIME"
+    if ! start_proxy; then
+        stop_failed_upstream "$llama_pid" "$llama_start"
+        return 1
+    fi
 }
 
 start_model_local() {
@@ -273,14 +471,22 @@ start_model_local() {
             done
             ;;
     esac
-    kill_server
-    sleep 1
     mkdir -p "$(dirname "$LOG")"
-    rotate_log
     if ! webui_config "$SYSTEM_MESSAGE"; then
         echo "ERROR: failed to generate WebUI config" >> "$LOG"
         return 1
     fi
+    if [ ! -x "$PROMPT_PROXY_BIN" ]; then
+        echo "ERROR: prompt proxy not executable: $PROMPT_PROXY_BIN" >> "$LOG"
+        return 1
+    fi
+    kill_server
+    sleep 1
+    if ports_in_use; then
+        echo "ERROR: port $PORT or $UPSTREAM_PORT is still in use" >> "$LOG"
+        return 1
+    fi
+    rotate_log
     nohup "$LLAMA_BIN" \
         -m "$model_file" \
         --alias "$alias" \
@@ -291,9 +497,19 @@ start_model_local() {
         --cache-reuse 0 --cache-ram 0 \
         --slot-save-path "$HOME/.cache/llama-server-slots" \
         --jinja \
-        --host 127.0.0.1 --port $PORT \
+        --host 127.0.0.1 --port $UPSTREAM_PORT \
         --webui-config-file "$WEBUI_CONFIG" \
-        >> "$LOG" 2>&1 &
+        >> "$LOG" 2>&1 3>&- &
+    local llama_pid=$!
+    if ! write_pid_file "$LLAMA_PID_FILE" "$llama_pid"; then
+        stop_failed_upstream "$llama_pid" "${PID_START_TIME:-}"
+        return 1
+    fi
+    local llama_start="$PID_START_TIME"
+    if ! start_proxy; then
+        stop_failed_upstream "$llama_pid" "$llama_start"
+        return 1
+    fi
 }
 
 first_param=${1:-}
@@ -313,6 +529,23 @@ case "${first_param:-qwen4}" in
             --temp 0.7 --top-p 0.8 --top-k 20 --presence-penalty 1.5 \
             --chat-template-kwargs '{"enable_thinking":false}' \
             --no-mmproj \
+            --tools read_file \
+            --webui-mcp-proxy \
+            --mcp-servers-config "$HOME/.config/llama-server/mcp.json"
+        warmup_server
+        ;;
+    gemma4)
+        # --hf-file: the repo's single model file has no :quant tag.
+        # mlock keeps the mmap'd weights resident under memory pressure.
+        start_model \
+            "google/gemma-4-26B-A4B-it-qat-q4_0-gguf" \
+            "gemma4-26b-a4b-it-qat-q4_0" \
+            --hf-file gemma-4-26B_q4_0-it.gguf \
+            -c 32768 \
+            -lm mmap+mlock \
+            --parallel 1 \
+            --temp 1.0 --top-p 0.95 --top-k 64 \
+            --reasoning off \
             --tools read_file \
             --webui-mcp-proxy \
             --mcp-servers-config "$HOME/.config/llama-server/mcp.json"
