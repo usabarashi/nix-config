@@ -6,7 +6,6 @@
     ../../modules/darwin/netskope-ssl.nix
     ../../modules/darwin/nix-maintenance.nix
     ../../modules/darwin/nix-settings.nix
-    ../../modules/darwin/sleepctl.nix
   ];
 
   # See: https://daiderd.com/nix-darwin/manual/
@@ -66,6 +65,12 @@
 
     keyboard = {
       enableKeyMapping = true;
+      userKeyMapping = [
+        {
+          HIDKeyboardModifierMappingSrc = 30064771129; # 0x700000039 Caps Lock
+          HIDKeyboardModifierMappingDst = 30064771072; # 0x700000000 no action
+        }
+      ];
     };
   };
 
