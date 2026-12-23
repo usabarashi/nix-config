@@ -6,19 +6,6 @@ in
     customPackages = import ../packages { pkgs = final; };
   })
 
-  (_final: prev: {
-    lib = prev.lib.extend (
-      _libFinal: libPrev: {
-        maintainers = libPrev.maintainers // {
-          usabarashi = {
-            github = "usabarashi";
-            githubId = 19676305;
-          };
-        };
-      }
-    );
-  })
-
   # gcloud symlinks ${cacert}/etc/ssl/certs/ca-bundle.crt into its own tree,
   # so it consumes the bundle as a file and cannot be steered with
   # SSL_CERT_FILE. It is the only package in this closure whose output

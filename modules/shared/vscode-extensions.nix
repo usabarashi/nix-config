@@ -4,33 +4,12 @@ let
   inherit (pkgs.vscode-utils) extensionFromVscodeMarketplace extensionsFromVscodeMarketplace;
 
   programmingLanguages = {
-    elm = {
-      nixpkgs = with pkgs.vscode-extensions; [
-        elmtooling.elm-ls-vscode
-      ];
-      marketplace = [
-        {
-          name = "vscode-test-explorer";
-          publisher = "hbenl";
-          version = "2.22.1";
-          sha256 = "sha256-+vW/ZpOQXI7rDUAdWfNOb2sAGQQEolXjSMl2tc/Of8M=";
-        }
-        {
-          name = "test-adapter-converter";
-          publisher = "ms-vscode";
-          version = "0.2.1";
-          sha256 = "sha256-gyyl379atZLgtabbeo26xspdPjLvNud3cZ6kEmAbAjU=";
-        }
-      ];
-    };
-
     alloy = {
       nixpkgs = [
       ];
       marketplace = [
       ];
       custom = [
-        # Custom Alloy extension with updated JAR file (Alloy 6.2.0)
         # After changing this extension, you need to manually update ~/.vscode/extensions/extensions.json:
         # 1. Build: nix run .#mac14-9  (or: nix run .#mac14-10)
         # 2. Find new path: readlink ~/.vscode/extensions/usabarashi.alloy-custom

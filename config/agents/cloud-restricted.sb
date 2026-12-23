@@ -28,9 +28,8 @@
 ;;
 ;; `/usr/bin/security` is intentionally NOT on this deny list (see the
 ;; `allow process-exec` below): claude-code-bin spawns it unconditionally very
-;; early at startup, regardless of auth method (verified with dummy
-;; ANTHROPIC_API_KEY / CLAUDE_CODE_OAUTH_TOKEN — same EPERM crash either way),
-;; so denying it breaks `claude` outright under this profile. gh still
+;; early at startup, regardless of auth method, so denying it breaks `claude`
+;; outright under this profile. gh still
 ;; uses the Security framework in-process rather than this binary, so allowing
 ;; the binary is only load-bearing for Claude Code.
 ;;

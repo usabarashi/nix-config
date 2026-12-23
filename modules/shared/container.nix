@@ -1,15 +1,10 @@
 { config, pkgs, ... }:
-let
-  dockerCompose = pkgs.callPackage ../../packages/docker-compose/default.nix { inherit pkgs; };
-in
 {
   home.packages = with pkgs; [
     colima
     docker
   ];
 
-  # Colima Settings
-  #
   # - Volume Permission
   # ```~/.lima/_config/override.yaml
   # mountType: 9p
@@ -41,6 +36,6 @@ in
     echo "Setting Docker Compose Plugin configuration..."
     mkdir -p ${config.home.homeDirectory}/.docker/cli-plugins
     rm -f ${config.home.homeDirectory}/.docker/cli-plugins/docker-compose
-    ln -s ${dockerCompose}/cli-plugins/docker-compose ${config.home.homeDirectory}/.docker/cli-plugins/docker-compose
+    ln -s ${pkgs.customPackages.docker-compose}/cli-plugins/docker-compose ${config.home.homeDirectory}/.docker/cli-plugins/docker-compose
   '';
 }

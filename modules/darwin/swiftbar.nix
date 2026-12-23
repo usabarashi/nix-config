@@ -6,7 +6,6 @@
       ProgramArguments = [
         "${homeDirectory}/Applications/Home Manager Apps/SwiftBar.app/Contents/MacOS/SwiftBar"
       ];
-      # Start at login
       RunAtLoad = true;
       # Auto-restart if it exits. Without this, `nix run .#mac14-9` (which
       # reloads the LaunchAgent) leaves SwiftBar stopped until the next login,

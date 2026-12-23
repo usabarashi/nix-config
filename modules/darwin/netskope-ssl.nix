@@ -45,7 +45,6 @@ in
     # AAA Certificate Services even after NSS dropped or distrusted them.
     # Certificates are matched by SHA-256 fingerprint (lib/cacert-distrust.nix),
     # not by subject, so a renamed CN cannot slip through.
-    # Verified 2026-10-27: G3 and AAA present; C1 and C3 absent (no-ops).
     NETSKOPE_CERT="/Library/Application Support/Netskope/STAgent/data/nscacert.pem"
     TARGET="/etc/nix/ca_cert.pem"
     DISTRUSTED_FPS="${lib.concatStringsSep " " distrust.fingerprints}"

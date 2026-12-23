@@ -122,7 +122,5 @@
           flakeInputs = mkFlakeInputs "aarch64-darwin";
         };
       };
-
-      nixosConfigurations = { };
     };
 }

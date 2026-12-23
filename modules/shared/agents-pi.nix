@@ -86,10 +86,10 @@ in
     ".pi/agent/skills" = agentSkills;
     # Pi extensions, auto-discovered from the agent-dir extensions/:
     # herdr-agent-state.ts reports pane/agent state to herdr and is a no-op
-    # outside it; `herdr integration install pi` generates it, but herdr is not
-    # managed by this flake, so the generated file is committed as-is. It needs
-    # the herdr socket granted in config/agents/cloud-restricted.sb. Re-run the
-    # installer and commit the diff after upgrading herdr.
+    # outside it; `herdr integration install pi` generates it, so the generated
+    # file is committed as-is. It needs the herdr socket granted in
+    # config/agents/cloud-restricted.sb. Re-run the installer and commit the
+    # diff after upgrading herdr.
     # usage-otel/ takes its npm dependencies from the Nix-built
     # PI_USAGE_OTEL_MODULES because this tree is read-only in the sandbox.
     ".pi/agent/extensions" = {
