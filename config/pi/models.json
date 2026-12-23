@@ -18,6 +18,22 @@
             "thinkingFormat": "qwen-chat-template",
             "thinkingTokenBudgetField": "thinking_budget_tokens"
           }
+        },
+        {
+          "id": "gemma4-26b-a4b-it-qat-q4_0",
+          "name": "Gemma4 26B-A4B IT QAT Q4_0 (local)",
+          "reasoning": true,
+          "input": ["text", "image"],
+          "contextWindow": 32768,
+          "maxTokens": 8192,
+          "compat": {
+            "thinkingFormat": "chat-template",
+            "chatTemplateKwargs": {
+              "enable_thinking": "$thinking.enabled",
+              "preserve_thinking": "$thinking.enabled"
+            },
+            "thinkingTokenBudgetField": "thinking_budget_tokens"
+          }
         }
       ]
     },

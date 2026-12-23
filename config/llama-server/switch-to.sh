@@ -1,12 +1,17 @@
 #!/bin/bash
-# Expands @llamaServer@ / @llamaServerQwen4@ at build time.
+# Expands @llamaServer@ / @llamaServerQwen4@ / @promptProxy@ / @python3@ at build time.
 set -euo pipefail
 
 LLAMA_BIN="@llamaServer@"
 # packages/llama-cpp-qwen4.nix = nixpkgs' build plus the Web UI date patch.
 LLAMA_BIN_QWEN4="@llamaServerQwen4@"
+# Injects the current date/time and web-search system prompt per request.
+PROMPT_PROXY_BIN="@promptProxy@"
+PYTHON3="@python3@"
 
+# Public port (Web UI / Pi / SwiftBar); llama-server listens on UPSTREAM_PORT.
 PORT=18080
+UPSTREAM_PORT=18081
 LOG="$HOME/.cache/llama-server/llama-server.log"
 MAX_LOG_SIZE=104857600
 WEBUI_CONFIG="$HOME/.config/llama-server/webui.json"
@@ -15,20 +20,22 @@ BATCH=4096
 UBATCH=1024
 
 # PLaMo reads the first system message as translation `context`, so the plamo-*
-# cases pass their own instead of this default.
+# cases pass their own instead of this default. This is the static Web UI
+# default; the prompt proxy rewrites /props and chat requests with the current
+# date/time on every request.
 webui_config() {
     local system_message=${1:-}
     if [ -z "$system_message" ]; then
         system_message="Today is $(date '+%Y-%m-%d'). The current time is approximately $(date '+%H:%M'). Treat this as the current date and time for all references.
 
-Answer stable, well-established questions directly. For current or changing information, or a factual detail you would otherwise have to guess, use websearch_search if available. Use websearch_read_page, when available, if the snippets are insufficient. Cite only sources you actually consulted. If you cannot verify the answer because a tool is unavailable or the evidence is insufficient, say what remains unverified rather than guessing."
+You have web search tools. For current or changing information (news, weather, prices, recent events, software versions) or any factual detail you are unsure about or that may have changed, you MUST call websearch_search before answering. Use websearch_read_page when the snippets are insufficient. Never answer such questions from memory alone and never claim you cannot search the web while websearch_search is available. Cite only sources you actually consulted, including the source URL(s) from the search results. For stable, well-established facts, answer directly. If a tool is unavailable or the evidence is insufficient, say what remains unverified rather than guessing."
     fi
 
     mkdir -p "$(dirname "$WEBUI_CONFIG")"
     WEBUI_SYSTEM_MESSAGE="$system_message" \
         WEBUI_DEFAULTS_PATH="$WEBUI_DEFAULTS" \
         WEBUI_CONFIG_PATH="$WEBUI_CONFIG" \
-        /usr/bin/python3 -c "
+        "$PYTHON3" -c "
 import json, os
 
 defaults_path = os.environ['WEBUI_DEFAULTS_PATH']
@@ -65,18 +72,41 @@ rotate_log() {
 }
 
 kill_server() {
-    local pids
-    pids=$(lsof -t -i :$PORT 2>/dev/null || true)
-    if [ -n "$pids" ]; then
-        kill -TERM $pids 2>/dev/null || true
+    local pids pid cmd filtered="" alive
+    # Listeners only: `lsof -i :PORT` also matches browser client sockets.
+    pids=$(lsof -tiTCP:$PORT -tiTCP:$UPSTREAM_PORT -sTCP:LISTEN 2>/dev/null || true)
+    for pid in $pids; do
+        cmd=$(ps -p "$pid" -o command= 2>/dev/null || true)
+        case "$cmd" in
+            *llama-server* | *llama-prompt-proxy*)
+                filtered="$filtered $pid"
+                ;;
+            *)
+                echo "ERROR: refusing to kill unrelated listener: $pid $cmd" >> "$LOG"
+                ;;
+        esac
+    done
+    if [ -n "$filtered" ]; then
+        kill -TERM $filtered 2>/dev/null || true
         for i in $(seq 1 10); do
-            lsof -t -i :$PORT >/dev/null 2>&1 || return 0
+            alive=0
+            for pid in $filtered; do
+                kill -0 "$pid" 2>/dev/null && alive=1
+            done
+            [ "$alive" -eq 0 ] && return 0
             sleep 1
         done
-        pids=$(lsof -t -i :$PORT 2>/dev/null || true)
-        [ -n "$pids" ] && kill -9 $pids 2>/dev/null || true
+        for pid in $filtered; do
+            kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null || true
+        done
         sleep 1
     fi
+}
+
+start_proxy() {
+    PROMPT_PROXY_PORT="$PORT" \
+        PROMPT_PROXY_UPSTREAM="http://127.0.0.1:$UPSTREAM_PORT" \
+        nohup "$PROMPT_PROXY_BIN" >> "$LOG" 2>&1 &
 }
 
 # Chat model: satost112/Qwen4-35B-A3B-ja-clean (Skillbridge, Apache-2.0) — an
@@ -98,7 +128,7 @@ listener_pid() {
     local timeout=$1
     local tmp pid watchdog rc
     tmp=$(mktemp "${TMPDIR:-/tmp}/llama-port.XXXXXX")
-    ( lsof -tiTCP:$PORT -sTCP:LISTEN >"$tmp" 2>/dev/null ) & pid=$!
+    ( lsof -tiTCP:$UPSTREAM_PORT -sTCP:LISTEN >"$tmp" 2>/dev/null ) & pid=$!
     ( sleep "$timeout"; kill -TERM "$pid" 2>/dev/null ) & watchdog=$!
     rc=0
     wait "$pid" 2>/dev/null || rc=$?
@@ -198,11 +228,11 @@ warmup_server() {
         return 1
     fi
     if [ "$lookup_rc" -eq 1 ]; then
-        echo "$(date) warmup: no listener on port $PORT after warmup (pid $pid)" >> "$LOG"
+        echo "$(date) warmup: no listener on port $UPSTREAM_PORT after warmup (pid $pid)" >> "$LOG"
         return 1
     fi
     if [ "$found" != "$pid" ]; then
-        echo "$(date) warmup: port $PORT is now held by pid ${found:-none}, not $pid" >> "$LOG"
+        echo "$(date) warmup: port $UPSTREAM_PORT is now held by pid ${found:-none}, not $pid" >> "$LOG"
         return 1
     fi
     remaining=$((deadline - SECONDS))
@@ -226,14 +256,18 @@ start_model() {
     local hf_repo=$1
     local alias=$2
     shift 2
-    kill_server
-    sleep 1
     mkdir -p "$(dirname "$LOG")"
-    rotate_log
     if ! webui_config "$SYSTEM_MESSAGE"; then
         echo "ERROR: failed to generate WebUI config" >> "$LOG"
         return 1
     fi
+    if [ ! -x "$PROMPT_PROXY_BIN" ]; then
+        echo "ERROR: prompt proxy not executable: $PROMPT_PROXY_BIN" >> "$LOG"
+        return 1
+    fi
+    kill_server
+    sleep 1
+    rotate_log
     nohup "$LLAMA_BIN" \
         -hf "$hf_repo" \
         --alias "$alias" \
@@ -244,9 +278,10 @@ start_model() {
         --cache-reuse 0 --cache-ram 0 \
         --slot-save-path "$HOME/.cache/llama-server-slots" \
         --jinja \
-        --host 127.0.0.1 --port $PORT \
+        --host 127.0.0.1 --port $UPSTREAM_PORT \
         --webui-config-file "$WEBUI_CONFIG" \
         >> "$LOG" 2>&1 &
+    start_proxy
 }
 
 start_model_local() {
@@ -273,14 +308,18 @@ start_model_local() {
             done
             ;;
     esac
-    kill_server
-    sleep 1
     mkdir -p "$(dirname "$LOG")"
-    rotate_log
     if ! webui_config "$SYSTEM_MESSAGE"; then
         echo "ERROR: failed to generate WebUI config" >> "$LOG"
         return 1
     fi
+    if [ ! -x "$PROMPT_PROXY_BIN" ]; then
+        echo "ERROR: prompt proxy not executable: $PROMPT_PROXY_BIN" >> "$LOG"
+        return 1
+    fi
+    kill_server
+    sleep 1
+    rotate_log
     nohup "$LLAMA_BIN" \
         -m "$model_file" \
         --alias "$alias" \
@@ -291,9 +330,10 @@ start_model_local() {
         --cache-reuse 0 --cache-ram 0 \
         --slot-save-path "$HOME/.cache/llama-server-slots" \
         --jinja \
-        --host 127.0.0.1 --port $PORT \
+        --host 127.0.0.1 --port $UPSTREAM_PORT \
         --webui-config-file "$WEBUI_CONFIG" \
         >> "$LOG" 2>&1 &
+    start_proxy
 }
 
 first_param=${1:-}
@@ -313,6 +353,34 @@ case "${first_param:-qwen4}" in
             --temp 0.7 --top-p 0.8 --top-k 20 --presence-penalty 1.5 \
             --chat-template-kwargs '{"enable_thinking":false}' \
             --no-mmproj \
+            --tools read_file \
+            --webui-mcp-proxy \
+            --mcp-servers-config "$HOME/.config/llama-server/mcp.json"
+        warmup_server
+        ;;
+    gemma4)
+        # Gemma 4 26B-A4B IT QAT Q4_0 (Google DeepMind, Apache-2.0, 13.4 GiB)
+        # with the official multimodal projector. The 3.8B-active MoE is the
+        # daily-use balance on a 32GB Mac: much faster than the dense 31B while
+        # keeping Gemma 4 quality. The repo has one model file whose name does
+        # not carry a `:quant` tag, so --hf-file selects it directly.
+        #
+        # 32K context and thinking off by default leave memory headroom for
+        # browser/IDE use. Pi can still turn thinking on per request through
+        # chat_template_kwargs (enable_thinking). Sampling follows the model card.
+        #
+        # mlock keeps the mmap'd weights resident on this 32GB Mac. Without it,
+        # memory pressure (e.g. Chrome) can evict them; generation was observed
+        # dropping to ~0.1 t/s while the 13.4 GiB file was re-read from SSD.
+        start_model \
+            "google/gemma-4-26B-A4B-it-qat-q4_0-gguf" \
+            "gemma4-26b-a4b-it-qat-q4_0" \
+            --hf-file gemma-4-26B_q4_0-it.gguf \
+            -c 32768 \
+            -lm mmap+mlock \
+            --parallel 1 \
+            --temp 1.0 --top-p 0.95 --top-k 64 \
+            --reasoning off \
             --tools read_file \
             --webui-mcp-proxy \
             --mcp-servers-config "$HOME/.config/llama-server/mcp.json"

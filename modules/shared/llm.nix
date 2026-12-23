@@ -27,6 +27,7 @@ let
 
   # Search MCP for the built-in Web UI; needs no API key.
   webSearchMcp = pkgs.customPackages.web-search-mcp;
+  promptProxy = pkgs.customPackages.llama-prompt-proxy;
   llamaMcpConfig = pkgs.writeText "llama-mcp.json" (
     builtins.toJSON {
       mcpServers.websearch = {
@@ -43,6 +44,8 @@ let
       pkgs.replaceVars ../../config/llama-server/switch-to.sh {
         llamaServer = "${llamaCpp}/bin/llama-server";
         llamaServerQwen4 = "${llamaCppQwen4}/bin/llama-server";
+        promptProxy = "${promptProxy}/bin/llama-prompt-proxy";
+        python3 = "${pkgs.python3}/bin/python3";
       }
     } "$out"
     chmod +x "$out"
