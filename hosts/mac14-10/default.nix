@@ -14,6 +14,12 @@
     # See: https://github.com/LnL7/nix-darwin/pull/1069
     stateVersion = 5;
 
+    activationScripts.postActivation.text = ''
+      if [ -e /run/current-system/sw/bin/sleepctl ]; then
+        /usr/bin/pmset -a disablesleep 0
+      fi
+    '';
+
     defaults = {
       NSGlobalDomain = {
         AppleICUForce24HourTime = true;
