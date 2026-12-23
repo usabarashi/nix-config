@@ -34,10 +34,7 @@ export function dynamicSystemPrompt(now = new Date()) {
 
 function hasWebSearchTool(body) {
   if (!Array.isArray(body?.tools)) return false;
-  return body.tools.some((tool) => {
-    const name = tool?.function?.name;
-    return name === "websearch_search" || name === "websearch_read_page";
-  });
+  return body.tools.some((tool) => tool?.function?.name === "websearch_search");
 }
 
 function rewriteSystemContent(content, now) {
@@ -125,9 +122,20 @@ function readUpstreamBody(res) {
   });
 }
 
+const LOCAL_ORIGINS = new Set([
+  `http://127.0.0.1:${PORT}`,
+  `http://localhost:${PORT}`,
+  `http://[::1]:${PORT}`,
+]);
+
+export function rewriteOrigin(origin) {
+  if (typeof origin !== "string" || origin === "") return origin;
+  return LOCAL_ORIGINS.has(origin) ? `${UPSTREAM.protocol}//${UPSTREAM.host}` : origin;
+}
+
 function upstreamHeaders(req) {
   const headers = { ...req.headers, host: UPSTREAM.host };
-  if (headers.origin) headers.origin = `${UPSTREAM.protocol}//${UPSTREAM.host}`;
+  if (headers.origin) headers.origin = rewriteOrigin(headers.origin);
   return headers;
 }
 
@@ -161,7 +169,11 @@ function proxyRequest(req, res, body) {
     }
   });
 
-  req.on("aborted", () => upstreamReq.destroy());
+  const abortUpstream = () => upstreamReq.destroy();
+  req.on("aborted", abortUpstream);
+  res.on("close", () => {
+    if (!res.writableEnded) abortUpstream();
+  });
   if (body === undefined) req.pipe(upstreamReq);
   else upstreamReq.end(body);
 }
@@ -201,6 +213,11 @@ async function handleProps(req, res) {
     } else {
       res.destroy(err);
     }
+  });
+  const abortUpstream = () => upstreamReq.destroy();
+  req.on("aborted", abortUpstream);
+  res.on("close", () => {
+    if (!res.writableEnded) abortUpstream();
   });
   req.pipe(upstreamReq);
 }

@@ -8,6 +8,26 @@ LLAMA_BIN_QWEN4="@llamaServerQwen4@"
 # Injects the current date/time and web-search system prompt per request.
 PROMPT_PROXY_BIN="@promptProxy@"
 PYTHON3="@python3@"
+LOCK_FILE="$HOME/.cache/llama-server/switch-to.lock"
+
+# Hold a kernel flock for the lifetime of this script (fd 3). It is released
+# automatically on exit or signal, so concurrent switches serialize cleanly.
+if [ -z "${SWITCH_TO_LOCKED:-}" ]; then
+    mkdir -p "$(dirname "$LOCK_FILE")"
+    exec "$PYTHON3" -c '
+import fcntl, os, sys
+f = open(sys.argv[1], "w")
+try:
+    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    print("switch-to: another instance is running", file=sys.stderr)
+    sys.exit(1)
+os.dup2(f.fileno(), 3)
+os.set_inheritable(3, True)
+os.environ["SWITCH_TO_LOCKED"] = "1"
+os.execv(sys.argv[2], sys.argv[2:])
+' "$LOCK_FILE" "$0" "$@"
+fi
 
 # Public port (Web UI / Pi / SwiftBar); llama-server listens on UPSTREAM_PORT.
 PORT=18080
@@ -16,6 +36,8 @@ LOG="$HOME/.cache/llama-server/llama-server.log"
 MAX_LOG_SIZE=104857600
 WEBUI_CONFIG="$HOME/.config/llama-server/webui.json"
 WEBUI_DEFAULTS="$HOME/.config/llama-server/webui-defaults.json"
+LLAMA_PID_FILE="$HOME/.cache/llama-server/llama-server.pid"
+PROXY_PID_FILE="$HOME/.cache/llama-server/llama-prompt-proxy.pid"
 BATCH=4096
 UBATCH=1024
 
@@ -71,20 +93,51 @@ rotate_log() {
     fi
 }
 
+process_start_time() {
+    LC_ALL=C TZ=UTC ps -p "$1" -o lstart= 2>/dev/null | sed 's/^ *//' || true
+}
+
+is_managed_pid() {
+    local pid=$1 expected="" actual file
+    case "$pid" in
+        '' | 0* | *[!0-9]*) return 1 ;;
+    esac
+    kill -0 "$pid" 2>/dev/null || return 1
+    for file in "$LLAMA_PID_FILE" "$PROXY_PID_FILE"; do
+        [ -r "$file" ] || continue
+        if [ "$(head -1 "$file" 2>/dev/null || true)" = "$pid" ]; then
+            expected=$(sed -n '2p' "$file" 2>/dev/null || true)
+            break
+        fi
+    done
+    [ -n "$expected" ] || return 1
+    actual=$(process_start_time "$pid")
+    [ "$actual" = "$expected" ]
+}
+
 kill_server() {
-    local pids pid cmd filtered="" alive
+    local pids pid filtered="" alive file_pid pid_file
     # Listeners only: `lsof -i :PORT` also matches browser client sockets.
     pids=$(lsof -tiTCP:$PORT -tiTCP:$UPSTREAM_PORT -sTCP:LISTEN 2>/dev/null || true)
     for pid in $pids; do
-        cmd=$(ps -p "$pid" -o command= 2>/dev/null || true)
-        case "$cmd" in
-            *llama-server* | *llama-prompt-proxy*)
-                filtered="$filtered $pid"
-                ;;
-            *)
-                echo "ERROR: refusing to kill unrelated listener: $pid $cmd" >> "$LOG"
-                ;;
+        if is_managed_pid "$pid"; then
+            filtered="$filtered $pid"
+        else
+            echo "ERROR: refusing to kill unrelated listener: $pid $(ps -p "$pid" -o command= 2>/dev/null || true)" >> "$LOG"
+        fi
+    done
+    for pid_file in "$LLAMA_PID_FILE" "$PROXY_PID_FILE"; do
+        [ -r "$pid_file" ] || continue
+        file_pid=$(head -1 "$pid_file" 2>/dev/null || true)
+        case "$file_pid" in
+            '' | 0* | *[!0-9]*) continue ;;
         esac
+        if is_managed_pid "$file_pid"; then
+            case " $filtered " in
+                *" $file_pid "*) ;;
+                *) filtered="$filtered $file_pid" ;;
+            esac
+        fi
     done
     if [ -n "$filtered" ]; then
         kill -TERM $filtered 2>/dev/null || true
@@ -93,20 +146,94 @@ kill_server() {
             for pid in $filtered; do
                 kill -0 "$pid" 2>/dev/null && alive=1
             done
-            [ "$alive" -eq 0 ] && return 0
+            [ "$alive" -eq 0 ] && break
             sleep 1
         done
         for pid in $filtered; do
-            kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null || true
+            if kill -0 "$pid" 2>/dev/null && is_managed_pid "$pid"; then
+                kill -9 "$pid" 2>/dev/null || true
+            fi
         done
-        sleep 1
+    fi
+    rm -f "$LLAMA_PID_FILE" "$PROXY_PID_FILE"
+    sleep 1
+}
+
+ports_in_use() {
+    lsof -tiTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1 ||
+        lsof -tiTCP:$UPSTREAM_PORT -sTCP:LISTEN >/dev/null 2>&1
+}
+
+write_pid_file() {
+    local file=$1 pid=$2 start
+    PID_START_TIME=""
+    start=$(process_start_time "$pid")
+    if [ -z "$start" ]; then
+        echo "ERROR: failed to identify PID $pid" >> "$LOG"
+        return 1
+    fi
+    PID_START_TIME="$start"
+    if ! printf '%s\n%s\n' "$pid" "$start" > "$file"; then
+        echo "ERROR: failed to write PID file: $file" >> "$LOG"
+        return 1
+    fi
+}
+
+same_process() {
+    local pid=$1 expected=${2:-} ppid
+    case "$pid" in
+        '' | 0* | *[!0-9]*) return 1 ;;
+    esac
+    if [ -n "$expected" ]; then
+        [ "$(process_start_time "$pid")" = "$expected" ]
+        return
+    fi
+    is_managed_pid "$pid" && return 0
+    ppid=$(ps -p "$pid" -o ppid= 2>/dev/null | tr -d ' ' || true)
+    [ "$ppid" = "$$" ]
+}
+
+stop_pid() {
+    local pid=$1 expected=${2:-}
+    same_process "$pid" "$expected" || return 0
+    kill -TERM "$pid" 2>/dev/null || true
+    for i in $(seq 1 10); do
+        kill -0 "$pid" 2>/dev/null || return 0
+        sleep 0.5
+    done
+    if kill -0 "$pid" 2>/dev/null && same_process "$pid" "$expected"; then
+        kill -9 "$pid" 2>/dev/null || true
     fi
 }
 
 start_proxy() {
+    local proxy_pid lsof_pids
     PROMPT_PROXY_PORT="$PORT" \
         PROMPT_PROXY_UPSTREAM="http://127.0.0.1:$UPSTREAM_PORT" \
-        nohup "$PROMPT_PROXY_BIN" >> "$LOG" 2>&1 &
+        nohup "$PROMPT_PROXY_BIN" --llama-prompt-proxy >> "$LOG" 2>&1 3>&- &
+    proxy_pid=$!
+    if ! write_pid_file "$PROXY_PID_FILE" "$proxy_pid"; then
+        stop_pid "$proxy_pid" "${PID_START_TIME:-}"
+        return 1
+    fi
+    for i in $(seq 1 25); do
+        lsof_pids=$(lsof -tiTCP:$PORT -sTCP:LISTEN 2>/dev/null || true)
+        if printf '%s\n' "$lsof_pids" | grep -Fxq "$proxy_pid"; then
+            return 0
+        fi
+        kill -0 "$proxy_pid" 2>/dev/null || break
+        sleep 0.2
+    done
+    echo "ERROR: prompt proxy failed to listen on $PORT" >> "$LOG"
+    stop_pid "$proxy_pid"
+    rm -f "$PROXY_PID_FILE"
+    return 1
+}
+
+stop_failed_upstream() {
+    local pid=$1 expected=${2:-}
+    stop_pid "$pid" "$expected"
+    rm -f "$LLAMA_PID_FILE"
 }
 
 # Chat model: satost112/Qwen4-35B-A3B-ja-clean (Skillbridge, Apache-2.0) — an
@@ -148,6 +275,13 @@ listener_pid() {
     return 2
 }
 
+warmup_fail() {
+    local msg=$1
+    echo "$(date) warmup: $msg" >> "$LOG"
+    kill_server
+    return 1
+}
+
 warmup_server() {
     local pid="" found="" lookup_rc=0
     local deadline=$((SECONDS + 300))
@@ -187,11 +321,11 @@ warmup_server() {
     done
     remaining=$((deadline - SECONDS))
     if [ "$remaining" -lt 1 ]; then
-        echo "$(date) warmup: timeout waiting for server (budget spent)" >> "$LOG"
+        warmup_fail "timeout waiting for server (budget spent)"
         return 1
     fi
     if [ -z "$pid" ]; then
-        echo "$(date) warmup: timeout waiting for server (no listener)" >> "$LOG"
+        warmup_fail "timeout waiting for server (no listener)"
         return 1
     fi
     read -r warmed_pid < "$WARMUP_MARKER" 2>/dev/null || true
@@ -214,7 +348,7 @@ warmup_server() {
     fi
     remaining=$((deadline - SECONDS))
     if [ "$remaining" -lt 1 ]; then
-        echo "$(date) warmup: could not confirm server health (budget spent, pid $pid)" >> "$LOG"
+        warmup_fail "could not confirm server health (budget spent, pid $pid)"
         return 1
     fi
     lookup_cap=2
@@ -224,20 +358,20 @@ warmup_server() {
     lookup_rc=0
     found=$(listener_pid "$lookup_cap") || lookup_rc=$?
     if [ "$lookup_rc" -eq 2 ]; then
-        echo "$(date) warmup: could not confirm server health (lookup inconclusive, pid $pid)" >> "$LOG"
+        warmup_fail "could not confirm server health (lookup inconclusive, pid $pid)"
         return 1
     fi
     if [ "$lookup_rc" -eq 1 ]; then
-        echo "$(date) warmup: no listener on port $UPSTREAM_PORT after warmup (pid $pid)" >> "$LOG"
+        warmup_fail "no listener on port $UPSTREAM_PORT after warmup (pid $pid)"
         return 1
     fi
     if [ "$found" != "$pid" ]; then
-        echo "$(date) warmup: port $UPSTREAM_PORT is now held by pid ${found:-none}, not $pid" >> "$LOG"
+        warmup_fail "port $UPSTREAM_PORT is now held by pid ${found:-none}, not $pid"
         return 1
     fi
     remaining=$((deadline - SECONDS))
     if [ "$remaining" -lt 1 ]; then
-        echo "$(date) warmup: could not confirm server health (budget spent after lookup, pid $pid)" >> "$LOG"
+        warmup_fail "could not confirm server health (budget spent after lookup, pid $pid)"
         return 1
     fi
     probe_cap=2
@@ -248,7 +382,7 @@ warmup_server() {
         echo "$(date) warmup: request failed, server still healthy (pid $pid)" >> "$LOG"
         return 0
     fi
-    echo "$(date) warmup: server unhealthy after warmup request (pid $pid)" >> "$LOG"
+    warmup_fail "server unhealthy after warmup request (pid $pid)"
     return 1
 }
 
@@ -267,6 +401,10 @@ start_model() {
     fi
     kill_server
     sleep 1
+    if ports_in_use; then
+        echo "ERROR: port $PORT or $UPSTREAM_PORT is still in use" >> "$LOG"
+        return 1
+    fi
     rotate_log
     nohup "$LLAMA_BIN" \
         -hf "$hf_repo" \
@@ -280,8 +418,17 @@ start_model() {
         --jinja \
         --host 127.0.0.1 --port $UPSTREAM_PORT \
         --webui-config-file "$WEBUI_CONFIG" \
-        >> "$LOG" 2>&1 &
-    start_proxy
+        >> "$LOG" 2>&1 3>&- &
+    local llama_pid=$!
+    if ! write_pid_file "$LLAMA_PID_FILE" "$llama_pid"; then
+        stop_failed_upstream "$llama_pid" "${PID_START_TIME:-}"
+        return 1
+    fi
+    local llama_start="$PID_START_TIME"
+    if ! start_proxy; then
+        stop_failed_upstream "$llama_pid" "$llama_start"
+        return 1
+    fi
 }
 
 start_model_local() {
@@ -319,6 +466,10 @@ start_model_local() {
     fi
     kill_server
     sleep 1
+    if ports_in_use; then
+        echo "ERROR: port $PORT or $UPSTREAM_PORT is still in use" >> "$LOG"
+        return 1
+    fi
     rotate_log
     nohup "$LLAMA_BIN" \
         -m "$model_file" \
@@ -332,8 +483,17 @@ start_model_local() {
         --jinja \
         --host 127.0.0.1 --port $UPSTREAM_PORT \
         --webui-config-file "$WEBUI_CONFIG" \
-        >> "$LOG" 2>&1 &
-    start_proxy
+        >> "$LOG" 2>&1 3>&- &
+    local llama_pid=$!
+    if ! write_pid_file "$LLAMA_PID_FILE" "$llama_pid"; then
+        stop_failed_upstream "$llama_pid" "${PID_START_TIME:-}"
+        return 1
+    fi
+    local llama_start="$PID_START_TIME"
+    if ! start_proxy; then
+        stop_failed_upstream "$llama_pid" "$llama_start"
+        return 1
+    fi
 }
 
 first_param=${1:-}
