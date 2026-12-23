@@ -6,7 +6,6 @@
     ../../modules/darwin/netskope-ssl.nix
     ../../modules/darwin/nix-maintenance.nix
     ../../modules/darwin/nix-settings.nix
-    ../../modules/darwin/sleepctl.nix
   ];
 
   # See: https://daiderd.com/nix-darwin/manual/
@@ -14,6 +13,12 @@
     primaryUser = userName;
     # See: https://github.com/LnL7/nix-darwin/pull/1069
     stateVersion = 5;
+
+    activationScripts.postActivation.text = ''
+      if [ -e /run/current-system/sw/bin/sleepctl ]; then
+        /usr/bin/pmset -a disablesleep 0
+      fi
+    '';
 
     defaults = {
       NSGlobalDomain = {
@@ -66,6 +71,12 @@
 
     keyboard = {
       enableKeyMapping = true;
+      userKeyMapping = [
+        {
+          HIDKeyboardModifierMappingSrc = 30064771129; # 0x700000039 Caps Lock
+          HIDKeyboardModifierMappingDst = 30064771072; # 0x700000000 no action
+        }
+      ];
     };
   };
 
