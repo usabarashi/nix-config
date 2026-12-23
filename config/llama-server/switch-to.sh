@@ -95,6 +95,21 @@ process_start_time() {
     LC_ALL=C TZ=UTC ps -p "$1" -o lstart= 2>/dev/null | sed 's/^ *//' || true
 }
 
+is_legacy_server_pid() {
+    local pid=$1 comm cmd
+    case "$pid" in
+        '' | 0* | *[!0-9]*) return 1 ;;
+    esac
+    kill -0 "$pid" 2>/dev/null || return 1
+    comm=$(ps -p "$pid" -o comm= 2>/dev/null || true)
+    case "$comm" in
+        */llama-server | llama-server) ;;
+        *) return 1 ;;
+    esac
+    cmd=$(ps -p "$pid" -o command= 2>/dev/null || true)
+    printf '%s\n' "$cmd" | grep -Eq -- "(^| )--port $PORT($| )"
+}
+
 is_managed_pid() {
     local pid=$1 expected="" actual file
     case "$pid" in
@@ -119,6 +134,9 @@ kill_server() {
     pids=$(lsof -tiTCP:$PORT -tiTCP:$UPSTREAM_PORT -sTCP:LISTEN 2>/dev/null || true)
     for pid in $pids; do
         if is_managed_pid "$pid"; then
+            filtered="$filtered $pid"
+        elif is_legacy_server_pid "$pid"; then
+            echo "$(date) stopping legacy llama-server on port $PORT (pid $pid)" >> "$LOG"
             filtered="$filtered $pid"
         else
             echo "ERROR: refusing to kill unrelated listener: $pid $(ps -p "$pid" -o command= 2>/dev/null || true)" >> "$LOG"
@@ -339,7 +357,7 @@ warmup_server() {
     echo "$(date) warmup: sending request (pid $pid, cap ${chat_cap}s, ${remaining}s left)..." >> "$LOG"
     if curl --fail -sS --max-time "$chat_cap" -H "Content-Type: application/json" \
         -d '{"messages":[{"role":"system","content":"You are a helpful assistant."},{"role":"user","content":"Hello"}],"max_tokens":256,"temperature":0}' \
-        "http://127.0.0.1:$PORT/v1/chat/completions" >/dev/null 2>&1; then
+        "http://127.0.0.1:$PORT/v1/chat/completions" >/dev/null 2>&1 3>&-; then
         printf "%s\n" "$pid" > "$WARMUP_MARKER"
         echo "$(date) warmup: done" >> "$LOG"
         return 0
