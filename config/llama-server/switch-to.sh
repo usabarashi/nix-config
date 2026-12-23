@@ -5,13 +5,11 @@ set -euo pipefail
 LLAMA_BIN="@llamaServer@"
 # packages/llama-cpp-qwen4.nix = nixpkgs' build plus the Web UI date patch.
 LLAMA_BIN_QWEN4="@llamaServerQwen4@"
-# Injects the current date/time and web-search system prompt per request.
 PROMPT_PROXY_BIN="@promptProxy@"
 PYTHON3="@python3@"
 LOCK_FILE="$HOME/.cache/llama-server/switch-to.lock"
 
-# Hold a kernel flock for the lifetime of this script (fd 3). It is released
-# automatically on exit or signal, so concurrent switches serialize cleanly.
+# Hold a kernel flock for the script lifetime; released on exit or signal.
 if [ -z "${SWITCH_TO_LOCKED:-}" ]; then
     mkdir -p "$(dirname "$LOCK_FILE")"
     exec "$PYTHON3" -c '
@@ -519,19 +517,8 @@ case "${first_param:-qwen4}" in
         warmup_server
         ;;
     gemma4)
-        # Gemma 4 26B-A4B IT QAT Q4_0 (Google DeepMind, Apache-2.0, 13.4 GiB)
-        # with the official multimodal projector. The 3.8B-active MoE is the
-        # daily-use balance on a 32GB Mac: much faster than the dense 31B while
-        # keeping Gemma 4 quality. The repo has one model file whose name does
-        # not carry a `:quant` tag, so --hf-file selects it directly.
-        #
-        # 32K context and thinking off by default leave memory headroom for
-        # browser/IDE use. Pi can still turn thinking on per request through
-        # chat_template_kwargs (enable_thinking). Sampling follows the model card.
-        #
-        # mlock keeps the mmap'd weights resident on this 32GB Mac. Without it,
-        # memory pressure (e.g. Chrome) can evict them; generation was observed
-        # dropping to ~0.1 t/s while the 13.4 GiB file was re-read from SSD.
+        # --hf-file: the repo's single model file has no :quant tag.
+        # mlock keeps the mmap'd weights resident under memory pressure.
         start_model \
             "google/gemma-4-26B-A4B-it-qat-q4_0-gguf" \
             "gemma4-26b-a4b-it-qat-q4_0" \

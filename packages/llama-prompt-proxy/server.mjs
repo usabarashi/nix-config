@@ -3,8 +3,6 @@
 // request. The llama.cpp Web UI keeps its system message in browser localStorage,
 // so a date written at server start goes stale; this proxy rewrites the request
 // (and the /props default) using the current local date and time.
-//
-// Node builtins only, no npm dependencies.
 
 import http from "node:http";
 import { pathToFileURL } from "node:url";
@@ -232,7 +230,6 @@ async function handle(req, res) {
       const json = JSON.parse(raw.toString("utf8"));
       if (injectDynamicSystem(json)) body = Buffer.from(JSON.stringify(json));
     } catch {
-      // Forward non-JSON bodies unchanged.
     }
     proxyRequest(req, res, body);
     return;
