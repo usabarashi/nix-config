@@ -98,8 +98,8 @@
 
   # zsh exports these from /etc/zshenv (nix-darwin's environment.variables), so
   # they only reach clients that read them. curl, openssl, python, nix and node
-  # with --use-openssl-ca reject AAA through the bundle's AUX "reject" data
-  # (checked against the eMudhra test host). Clients that ignore AUX (Go, rustls)
+  # with --use-openssl-ca reject AAA through the bundle's AUX "reject" data.
+  # Clients that ignore AUX (Go, rustls)
   # may still accept the distrusted blocks the nix-darwin bundle keeps, so they
   # are not covered by this variable; that is why Apple's /etc/ssl/cert.pem is
   # filtered physically instead of relying on a blacklist. Security.framework

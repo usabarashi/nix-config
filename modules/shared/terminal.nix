@@ -28,13 +28,10 @@
       dotDir = "${config.xdg.configHome}/zsh";
 
       envExtra = ''
-        # Nix
         if [ -e '/nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh' ]; then
           . '/nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh'
         fi
-        # End Nix
 
-        # Add user tools to PATH
         export PATH=$HOME/bin:$PATH
       '';
 
