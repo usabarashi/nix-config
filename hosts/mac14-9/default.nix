@@ -7,6 +7,7 @@
     ../../modules/darwin/nix-settings.nix
     ../../modules/darwin/llama-server.nix
     ../../modules/darwin/swiftbar.nix
+    ./throughput.nix
   ];
 
   # Restore the device name on activation instead of keeping the numbered name
