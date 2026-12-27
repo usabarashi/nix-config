@@ -80,8 +80,7 @@
             ''
           );
         };
-      in
-      let
+
         # nixd 2.9.4 does not build against LLVM 23; apply upstream fix (nixd#949).
         nixd = pkgs.nixd.overrideAttrs (oldAttrs: {
           patches = (oldAttrs.patches or [ ]) ++ [ ./packages/nixd-llvm23.patch ];
