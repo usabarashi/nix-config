@@ -1,8 +1,8 @@
 {
   "$schema": "https://pi.dev/schemas/settings.schema.json",
   "enableAnalytics": false,
-  "defaultProvider": "fireworks",
-  "defaultModel": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast",
+  "defaultProvider": "opencode-go",
+  "defaultModel": "deepseek-v4.1-flash",
   "hideThinkingBlock": true,
   "defaultTools": [
     "+codemode"
@@ -29,6 +29,9 @@
         "reserveTokens": 16384
       },
       "llamacpp-local/gemma4-26b-a4b-it-qat-q4_0": {
+        "reserveTokens": 8192
+      },
+      "llamacpp-local/muse-glimmer-1.5-30b-layerfit-q4_k_xl": {
         "reserveTokens": 8192
       }
     }

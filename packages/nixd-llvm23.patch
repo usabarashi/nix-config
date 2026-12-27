@@ -1,0 +1,81 @@
+diff --git a/lspserver/include/lspserver/CommandLine.h b/lspserver/include/lspserver/CommandLine.h
+new file mode 100644
+index 000000000..098980430
+--- /dev/null
++++ b/lspserver/include/lspserver/CommandLine.h
+@@ -0,0 +1,22 @@
++#pragma once
++
++#include <llvm/Config/llvm-config.h>
++#include <llvm/Support/CommandLine.h>
++#include <llvm/Support/VirtualFileSystem.h>
++
++namespace lspserver {
++
++inline void parseCommandLineOptions(int argc, const char *const *argv,
++                                    llvm::StringRef Overview,
++                                    const char *EnvVar) {
++#if LLVM_VERSION_MAJOR >= 22
++  auto VFS = llvm::vfs::getRealFileSystem();
++  llvm::cl::ParseCommandLineOptions(argc, argv, Overview, /*Errs=*/nullptr,
++                                    VFS.get(), EnvVar);
++#else
++  llvm::cl::ParseCommandLineOptions(argc, argv, Overview, /*Errs=*/nullptr,
++                                    EnvVar);
++#endif
++}
++
++} // namespace lspserver
+diff --git a/tools/nixd-attrset-eval.cpp b/tools/nixd-attrset-eval.cpp
+index 300063299..2e7c1690e 100644
+--- a/tools/nixd-attrset-eval.cpp
++++ b/tools/nixd-attrset-eval.cpp
+@@ -3,8 +3,8 @@
+ #include "nixd/CommandLine/Options.h"
+ #include "nixd/Eval/AttrSetProvider.h"
+
+-#include <llvm/Support/CommandLine.h>
+-#include <lspserver/Connection.h>
++#include "lspserver/CommandLine.h"
++#include "lspserver/Connection.h"
+ #include <nixt/InitEval.h>
+
+ #include <unistd.h>
+@@ -59,7 +59,7 @@ int main(int Argc, const char *Argv[]) {
+   });
+
+   HideUnrelatedOptions(Catogories);
+-  ParseCommandLineOptions(Argc, Argv, "nixd nixpkgs evaluator", nullptr,
++  parseCommandLineOptions(Argc, Argv, "nixd nixpkgs evaluator",
+                           "NIXD_NIXPKGS_EVAL_FLAGS");
+
+   if (LitTest) {
+diff --git a/tools/nixd.cpp b/tools/nixd.cpp
+index 9417cf4df..5c30e6a74 100644
+--- a/tools/nixd.cpp
++++ b/tools/nixd.cpp
+@@ -1,5 +1,6 @@
+ #include "nixd-config.h"
+
++#include "lspserver/CommandLine.h"
+ #include "lspserver/Connection.h"
+ #include "lspserver/Logger.h"
+
+@@ -7,7 +8,6 @@
+ #include "nixd/Controller/Controller.h"
+
+ #include <llvm/ADT/ArrayRef.h>
+-#include <llvm/Support/CommandLine.h>
+
+ using namespace lspserver;
+ using namespace nixd;
+@@ -58,8 +58,7 @@ int main(int argc, char *argv[]) {
+   });
+
+   HideUnrelatedOptions(NixdCatogories);
+-  ParseCommandLineOptions(argc, argv, "nixd language server", nullptr,
+-                          "NIXD_FLAGS");
++  parseCommandLineOptions(argc, argv, "nixd language server", "NIXD_FLAGS");
+
+   if (LitTest) {
+     InputStyle = JSONStreamStyle::LitTest;

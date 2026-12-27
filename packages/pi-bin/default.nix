@@ -5,11 +5,11 @@
   stdenvNoCC,
 }:
 let
-  version = "1.10.0";
+  version = "1.12.0";
   asset = "pi-darwin-arm64.tar.gz";
   src = fetchurl {
     url = "https://github.com/earendil-works/pi/releases/download/v${version}/${asset}";
-    hash = "sha256-9ismfD9aR7XPLFYPiDtZn1ML4XKeWjO030dp6bMrH48=";
+    hash = "sha256-+/SouvVF0/Agx19pvEpCIsytXDClJsF9VHFtfHBp8gg=";
   };
 in
 stdenvNoCC.mkDerivation {

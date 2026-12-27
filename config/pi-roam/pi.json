@@ -1,0 +1,14 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam.schema.json",
+  "kinds": {
+    "pi.sessions.defaults": {
+      "value": {
+        "model": {
+          "provider": { "thing": "pi.providers.compatible:llamacpp-local" },
+          "model": "qwen4-35b-a3b-ja-clean",
+          "thinking": "medium"
+        }
+      }
+    }
+  }
+}

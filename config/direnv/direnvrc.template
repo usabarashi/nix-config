@@ -1,14 +1,7 @@
-# MCP (Model Context Protocol) Environment Variables Template
-#
-# This file serves as a template for setting up MCP server environment variables.
-# Copy this file to your project root as `.envrc` and fill in the actual values.
-#
-# Usage:
-#   1. Copy to project root: cp config/mcp/.envrc.template .envrc
-#   2. Fill in your actual API keys and tokens
-#   3. Run: direnv allow
-#
-# Note: Never commit actual API keys to version control!
+# Copy to project root as `.envrc` and fill in the values:
+#   1. cp config/direnv/direnvrc.template .envrc
+#   2. Fill in your API keys and tokens
+#   3. direnv allow
 
 # GitHub Personal Access Token (Classic)
 # Get from: GitHub Settings > Developer settings > Personal access tokens > Tokens (classic)
