@@ -8,9 +8,8 @@ rec {
   };
   docker-compose = pkgs.callPackage ./docker-compose { };
   git-tools-bin = pkgs.callPackage ./git-tools-bin { };
-  llama-cpp-qwen4 = pkgs.callPackage ./llama-cpp-qwen4.nix { };
-  llama-prompt-proxy = pkgs.callPackage ./llama-prompt-proxy { };
   pi-bin = pkgs.callPackage ./pi-bin { };
+  pi-roam = pkgs.callPackage ./pi-roam { };
   pi-usage-otel = pkgs.callPackage ./pi-usage-otel { };
   web-search-mcp = pkgs.callPackage ./web-search-mcp { };
   pi-sandboxed = pkgs.callPackage ./pi-sandboxed {

@@ -36,6 +36,7 @@ in
     # for Pi's package installer is supplied inside that wrapper's PATH only;
     # it is intentionally not a nix-config-wide package.
     pkgs.customPackages.pi-sandboxed
+    pkgs.customPackages.web-search-mcp
   ];
 
   # Pi reads user-scoped state from ~/.pi/agent (settings.json, mcp.json,
