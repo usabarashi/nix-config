@@ -32,6 +32,9 @@ jobs:
     - name: Ban pipefail grep -q
       run: bash scripts/check-no-grep-q-pipe.sh
 
+    - name: Home Manager activation dry-run
+      run: python3 scripts/check-hm-activation-run.py
+
   build:
     needs: [check]
     runs-on: macos-latest

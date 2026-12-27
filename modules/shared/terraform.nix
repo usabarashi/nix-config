@@ -13,6 +13,6 @@
   };
 
   home.activation.terraformPluginCache = config.lib.dag.entryAfter [ "writeBoundary" ] ''
-    $DRY_RUN_CMD mkdir -p $HOME/.terraform.d/plugin-cache
+    run mkdir -p $HOME/.terraform.d/plugin-cache
   '';
 }
