@@ -58,7 +58,7 @@ is_legacy_server_pid() {
         *) return 1 ;;
     esac
     cmd=$(ps -p "$pid" -o command= 2>/dev/null || true)
-    printf '%s\n' "$cmd" | grep -Eq -- "(^| )--port $PORT($| )"
+    [[ "$cmd" =~ (^|[[:space:]])--port[[:space:]]${PORT}([[:space:]]|$) ]]
 }
 
 is_managed_pid() {

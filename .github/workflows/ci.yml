@@ -29,6 +29,9 @@ jobs:
     - name: deadnix check
       run: nix run --inputs-from . nixpkgs#deadnix -- --fail .
 
+    - name: Ban pipefail grep -q
+      run: bash scripts/check-no-grep-q-pipe.sh
+
   build:
     needs: [check]
     runs-on: macos-latest
