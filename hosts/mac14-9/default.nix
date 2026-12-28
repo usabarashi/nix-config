@@ -5,6 +5,7 @@
     ../../modules/darwin/karabiner.nix
     ../../modules/darwin/nix-maintenance.nix
     ../../modules/darwin/nix-settings.nix
+    ../../modules/darwin/performance.nix
     ../../modules/darwin/llama-server.nix
     ../../modules/darwin/swiftbar.nix
   ];
@@ -14,14 +15,14 @@
   # hardware serial number, which the deploy wrapper reads with ioreg.
   #
   # macOS appends " (N)" to ComputerName when it believes the name is taken on
-  # the network; "wake for network access" (sleep/wake + proxied address) is
-  # the most commonly reported trigger, so it is disabled here as well.
+  # the network. Activation writes ComputerName, HostName, and LocalHostName
+  # back to the serial on every apply, so that suffix does not stick.
+  # Wake for network access is enabled on AC by modules/darwin/performance.nix.
   # https://apple.stackexchange.com/q/153080 https://apple.stackexchange.com/q/125411
   networking = {
     computerName = serialNumber;
     hostName = serialNumber;
     localHostName = serialNumber;
-    wakeOnLan.enable = false;
   };
 
   # See: https://daiderd.com/nix-darwin/manual/

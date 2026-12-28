@@ -6,6 +6,7 @@
     ../../modules/darwin/netskope-ssl.nix
     ../../modules/darwin/nix-maintenance.nix
     ../../modules/darwin/nix-settings.nix
+    ../../modules/darwin/performance.nix
   ];
 
   # See: https://daiderd.com/nix-darwin/manual/
