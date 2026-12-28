@@ -5,6 +5,7 @@
     ../../modules/darwin/karabiner.nix
     ../../modules/darwin/nix-maintenance.nix
     ../../modules/darwin/nix-settings.nix
+    ../../modules/darwin/spotlight.nix
     ../../modules/darwin/llama-server.nix
     ../../modules/darwin/swiftbar.nix
   ];

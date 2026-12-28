@@ -39,7 +39,7 @@ home/                  User-level home-manager config per role
   private/             Personal packages and modules
   work/                Work packages and modules
 modules/
-  darwin/              nix-darwin modules (distrust-emudhra, netskope-ssl, karabiner, nix-maintenance, nix-settings)
+  darwin/              nix-darwin modules (distrust-emudhra, netskope-ssl, karabiner, nix-maintenance, nix-settings, spotlight)
   shared/              home-manager modules (git, terminal, neovim, vscode, agents, ...)
 packages/              Custom package definitions
 ```
@@ -89,6 +89,12 @@ See `config/nix-extra/*.example` for templates.
 - If manual `nix-store --gc` fails with "Operation not permitted", run from
   Terminal.app with Full Disk Access enabled
   (System Settings > Privacy & Security > Full Disk Access)
+- `modules/darwin/spotlight.nix` adds `~/ghq` to Spotlight Search Privacy on
+  activation so repository, build, and agent churn under that tree is not
+  indexed. `/nix` is already a separate `nobrowse` APFS volume without
+  `.Spotlight-V100` and needs no Spotlight configuration. Reading the Spotlight
+  exclusion list needs the same Full Disk Access as `nix-store --gc`; without
+  it, activation warns and continues.
 - `lib/cacert-distrust.nix` is the single list of roots distrusted for the eMudhra
   intermediate CA compromise. Activation drops them from Apple's `/etc/ssl/cert.pem`
   (`modules/darwin/distrust-emudhra.nix`) and, because that 2021 OpenBSD bundle has no
