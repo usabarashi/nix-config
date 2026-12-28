@@ -35,8 +35,14 @@ let
     chmod +x "$out"
   '';
 
+  setupMuseInference = pkgs.replaceVars ../../config/llama-server/setup-muse-inference.sh {
+    uv = "${pkgs.uv}/bin/uv";
+    python313 = "${pkgs.python313}/bin/python3.13";
+  };
+
   plugin = pkgs.replaceVars ../../config/swiftbar/llama-server.5s.sh {
     switchTo = "${switchTo}";
+    python3 = "${pkgs.python3}/bin/python3";
   };
 
   swiftbarPackages = [ pkgs.swiftbar ];
@@ -56,6 +62,7 @@ in
           "${homeDirectory}/.cache/llama-server"
           "${homeDirectory}/.cache/llama-server/models"
           "${homeDirectory}/.cache/llama-server-slots"
+          "${homeDirectory}/.local/share/muse-inference"
         ])
         ++ (map (d: "run mkdir -p '${d}'") swiftbarDirectories)
       )
@@ -64,6 +71,10 @@ in
     file = {
       ".config/llama-server/switch-to.sh" = {
         source = switchTo;
+        executable = true;
+      };
+      ".config/llama-server/setup-muse-inference.sh" = {
+        source = setupMuseInference;
         executable = true;
       };
       "Library/Application Support/SwiftBar/Plugins/llama-server.5s.sh" = {
