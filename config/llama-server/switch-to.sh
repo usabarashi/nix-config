@@ -657,7 +657,7 @@ os.execv(sys.argv[1], sys.argv[1:])
         --prefix-checkpoint-prompt-end initial \
         --kv-storage q4_gs32_zpf16 \
         --dflash \
-        --dflash-n-draft 7 \
+        --dflash-n-draft 15 \
         "$@" \
         >> "$LOG" 2>&1 3>&- &
     local muse_pid=$!
