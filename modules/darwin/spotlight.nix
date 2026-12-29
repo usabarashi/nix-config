@@ -8,32 +8,14 @@
 let
   # Same path as programs.git.settings.ghq.root in modules/shared/git.
   ghqRoot = "${homeDirectory}/ghq";
-  # Search Privacy list for the writable Data volume. Apple documents the
-  # System Settings UI, not this file; it is the list that actually stops
-  # indexing.
+  # Search Privacy list for the writable Data volume; Apple documents the
+  # System Settings UI, not this file.
   spotlightPlist = "/System/Volumes/Data/.Spotlight-V100/VolumeConfiguration.plist";
   jq = "${pkgs.jq}/bin/jq";
 in
 {
-  # ~/ghq holds every checkout plus build and agent churn. With no Spotlight
-  # exclusion, mds_stores was writing on the order of 8.6 GB/day indexing that
-  # tree. /nix is already a separate nobrowse APFS volume without
-  # .Spotlight-V100, so it needs no Spotlight configuration.
-  #
-  # .metadata_never_index does not keep a folder out of Spotlight on current
-  # macOS, whether the marker is a regular file created by activation or a
-  # home.file symlink into the Nix store. Apple QA1497 lists names beginning
-  # with "." and names ending in ".noindex"; the Privacy list is the supported
-  # folder exclusion. home.file is the wrong tool here even if the marker
-  # still worked: Home Manager would plant a symlink, and Spotlight has
-  # historically treated that sentinel as a regular file.
-  #
-  # Activation appends ghqRoot to Exclusions and leaves paths added in System
-  # Settings alone. A failed read of Exclusions leaves the list unchanged
-  # instead of treating it as empty. Reading or writing the plist needs Full
-  # Disk Access for the terminal that runs darwin-rebuild (same requirement as
-  # nix-store --gc in AGENTS.md). A missing permission prints a warning and
-  # does not abort the rest of activation.
+  # .metadata_never_index no longer keeps a folder out of Spotlight on current
+  # macOS, so use the Privacy list instead.
   #
   # Appended to postActivation because nix-darwin only runs the fixed, ordered
   # list of fragment names; a custom activationScripts name would never execute.
