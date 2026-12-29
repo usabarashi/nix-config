@@ -18,6 +18,7 @@
       ThrottleInterval = 10;
       StandardOutPath = "${homeDirectory}/Library/Logs/swiftbar/stdout.log";
       StandardErrorPath = "${homeDirectory}/Library/Logs/swiftbar/stderr.log";
+      SoftResourceLimits.NumberOfFiles = 65536;
     };
   };
 }

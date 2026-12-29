@@ -35,6 +35,14 @@ BATCH=4096
 UBATCH=1024
 STOP_TIMEOUT="${LLAMA_STOP_TIMEOUT:-60}"
 
+if [ -z "${LLAMA_ARG_THREADS:-}" ]; then
+    p_cores=$(sysctl -n hw.perflevel0.physicalcpu 2>/dev/null || true)
+    case "$p_cores" in
+        '' | *[!0-9]* | 0) ;;
+        *) export LLAMA_ARG_THREADS="$p_cores" ;;
+    esac
+fi
+
 # Muse Glimmer's venv, selection state, and HF cache live under
 # MUSE_INFERENCE_HOME (created by setup-muse-inference.sh).
 MUSE_INFERENCE_HOME="${MUSE_INFERENCE_HOME:-$HOME/.local/share/muse-inference}"
