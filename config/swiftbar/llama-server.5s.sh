@@ -15,17 +15,13 @@ probe_health() {
         "http://127.0.0.1:$PORT/health" 2>/dev/null || true
 }
 
-# State predicates. HEALTH_CODE is probed once per render; a 200 is what makes
-# the server "running", because it can become ready between the lsof and health
-# probes (requiring the PID too would then report Stopped).
 is_running() {
     [ "${HEALTH_CODE:-}" = "200" ]
 }
 
-# Process exists (by command-line match) but health is not ready = transitioning.
-# Match on our own --port so an unrelated llama-server on another port cannot make
-# this report a transition that is not happening for this instance. The launcher
-# always passes `--port $PORT` as a separate argument (see switch-to.sh).
+# Match on our own --port so an unrelated server on another port cannot make
+# this report a transition for a different instance. The launcher always passes
+# `--port $PORT` as a separate argument (see switch-to.sh).
 is_transitioning() {
     [ "${HEALTH_CODE:-}" != "200" ] &&
         { pgrep -qf "(^|/)[l]lama-server[[:space:]]+(.*[[:space:]])?--port[[:space:]]+${PORT}([[:space:]]|$)" >/dev/null 2>&1 ||
@@ -119,8 +115,8 @@ error_display() {
     esac
 }
 
-# Probe health first, then the PID/status: health decides the display state,
-# status supplies failure details written by switch-to.sh's warmup.
+# Health decides the display state; status supplies failure details from
+# switch-to.sh's warmup.
 HEALTH_CODE=$(probe_health)
 PID=$(get_pid)
 read_status
