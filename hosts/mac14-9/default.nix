@@ -61,6 +61,9 @@
 
       CustomSystemPreferences = {
         "/Library/Preferences/com.apple.TimeMachine".AutoBackup = false;
+        "/System/Volumes/Data/.Spotlight-V100/VolumeConfiguration".Exclusions = [
+          "/Users/${userName}/ghq"
+        ];
       };
 
       universalaccess = {
