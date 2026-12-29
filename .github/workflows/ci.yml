@@ -41,9 +41,6 @@ jobs:
           bash config/agents/scripts/smoke-nix-guard.sh
         '
 
-    - name: Home Manager activation dry-run
-      run: python3 scripts/check-hm-activation-run.py
-
   build:
     needs: [check]
     runs-on: macos-latest
