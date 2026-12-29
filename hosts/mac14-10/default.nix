@@ -9,7 +9,6 @@
     ../../modules/darwin/netskope-ssl.nix
     ../../modules/darwin/nix-maintenance.nix
     ../../modules/darwin/nix-settings.nix
-    ../../modules/darwin/spotlight.nix
   ];
 
   networking.wakeOnLan.enable = false;
@@ -51,6 +50,9 @@
 
       CustomSystemPreferences = {
         "/Library/Preferences/com.apple.TimeMachine".AutoBackup = false;
+        "/System/Volumes/Data/.Spotlight-V100/VolumeConfiguration".Exclusions = [
+          "/Users/${userName}/ghq"
+        ];
       };
 
       universalaccess = {
