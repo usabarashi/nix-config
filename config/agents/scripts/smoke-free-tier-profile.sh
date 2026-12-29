@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Verify free-tier.sb keeps auth.json/mcp.json immutable while allowing
-# settings.json and state writes.
 set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd -P)"

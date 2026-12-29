@@ -95,6 +95,13 @@ See `config/nix-extra/*.example` for templates.
   `.Spotlight-V100` and needs no Spotlight configuration. Reading the Spotlight
   exclusion list needs the same Full Disk Access as `nix-store --gc`; without
   it, activation warns and continues.
+- `hosts/mac14-9/default.nix` and `hosts/mac14-10/default.nix` enable Reduce
+  transparency and Reduce motion, disable automatic Time Machine backups and
+  Wake on LAN, and on AC power disable idle sleep. The defaults writes may fail
+  when the terminal running `darwin-rebuild` lacks Full Disk Access or
+  equivalent permissions, which can abort activation. AC-only `pmset -c`
+  stays in `postActivation` because `power.sleep.*` applies to every power
+  source.
 - `lib/cacert-distrust.nix` is the single list of roots distrusted for the eMudhra
   intermediate CA compromise. Activation drops them from Apple's `/etc/ssl/cert.pem`
   (`modules/darwin/distrust-emudhra.nix`) and, because that 2021 OpenBSD bundle has no

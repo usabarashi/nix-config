@@ -1,4 +1,7 @@
-{ userName, ... }:
+{
+  userName,
+  ...
+}:
 {
   imports = [
     ../../modules/darwin/distrust-emudhra.nix
@@ -9,6 +12,8 @@
     ../../modules/darwin/spotlight.nix
   ];
 
+  networking.wakeOnLan.enable = false;
+
   # See: https://daiderd.com/nix-darwin/manual/
   system = {
     primaryUser = userName;
@@ -18,6 +23,13 @@
     activationScripts.postActivation.text = ''
       if [ -e /run/current-system/sw/bin/sleepctl ]; then
         /usr/bin/pmset -a disablesleep 0
+      fi
+
+      if /usr/bin/pmset -c sleep 0; then
+        echo "performance: AC power sleep disabled"
+      else
+        echo "performance: failed to disable AC power sleep" >&2
+        exit 1
       fi
     '';
 
@@ -36,6 +48,15 @@
       };
 
       SoftwareUpdate.AutomaticallyInstallMacOSUpdates = false;
+
+      CustomSystemPreferences = {
+        "/Library/Preferences/com.apple.TimeMachine".AutoBackup = false;
+      };
+
+      universalaccess = {
+        reduceTransparency = true;
+        reduceMotion = true;
+      };
 
       dock = {
         appswitcher-all-displays = true;
@@ -58,7 +79,7 @@
 
       menuExtraClock = {
         Show24Hour = true;
-        ShowDate = 0; # Show the date
+        ShowDate = 0;
         ShowSeconds = true;
       };
 

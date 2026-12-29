@@ -49,6 +49,9 @@ nix-collect-garbage -d && nix-store --gc
 
 > On macOS, if GC fails with "Operation not permitted", run from the Terminal app
 > with Full Disk Access enabled (System Settings > Privacy & Security > Full Disk Access).
+> The same grant may be required to apply Reduce transparency / Reduce motion
+> and disable automatic Time Machine backups; without sufficient permissions,
+> activation can fail.
 
 ## Extra Packages (optional)
 

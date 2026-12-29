@@ -92,6 +92,10 @@
           mac14-10 = mkApplyApp "mac14-10";
         };
 
+        packages = nixpkgs.lib.optionalAttrs (system == "aarch64-darwin") {
+          llama-cpp-disk-cache = pkgs.callPackage ./packages/llama-cpp-disk-cache.nix { };
+        };
+
         formatter = pkgs.nixfmt-tree;
 
         devShells.default = pkgs.mkShell {
