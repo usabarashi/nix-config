@@ -9,7 +9,7 @@ let
   piModels = builtins.fromJSON (builtins.readFile ../../config/pi/models.json);
   piModelsJson = pkgs.writeText "pi-roam-models.json" (
     builtins.toJSON {
-      providers.llamacpp-local = piModels.providers.llamacpp-local;
+      providers.local = piModels.providers.local;
     }
   );
   piRoamModelsJson = pkgs.lib.escapeShellArg "${piModelsJson}";

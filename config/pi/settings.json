@@ -11,12 +11,12 @@
     "opencode-go/*",
     "openai/*",
     "google-vertex/*",
-    "llamacpp-local/*",
+    "local/*",
     "cursor/*",
     "fireworks/**"
   ],
   "modelThinkingLevels": {
-    "llamacpp-local/gemma4-26b-a4b-it-qat-q4_0": "off"
+    "local/gemma4-26b-a4b-it-qat-q4_0": "off"
   },
   "packages": [
     "npm:@rahularya01/pi-cursor@1.4.39",
@@ -25,13 +25,13 @@
   ],
   "compaction": {
     "modelOverrides": {
-      "llamacpp-local/qwen4-35b-a3b-ja-clean": {
+      "local/qwen4-35b-a3b-ja-clean": {
         "reserveTokens": 16384
       },
-      "llamacpp-local/gemma4-26b-a4b-it-qat-q4_0": {
+      "local/gemma4-26b-a4b-it-qat-q4_0": {
         "reserveTokens": 8192
       },
-      "llamacpp-local/glimmer_1_5": {
+      "local/glimmer_1_5": {
         "reserveTokens": 8192
       }
     }

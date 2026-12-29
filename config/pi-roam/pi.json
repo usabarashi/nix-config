@@ -4,7 +4,7 @@
     "pi.sessions.defaults": {
       "value": {
         "model": {
-          "provider": { "thing": "pi.providers.compatible:llamacpp-local" },
+          "provider": { "thing": "pi.providers.compatible:local" },
           "model": "qwen4-35b-a3b-ja-clean",
           "thinking": "medium"
         }
