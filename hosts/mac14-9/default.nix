@@ -13,6 +13,13 @@
     ../../modules/darwin/swiftbar.nix
   ];
 
+  nix.settings = {
+    http-connections = 50;
+    max-substitution-jobs = 32;
+    connect-timeout = 10;
+    stalled-download-timeout = 60;
+  };
+
   # The device name is the hardware serial number read by the deploy wrapper
   # from ioreg. macOS appends " (N)" when it believes the name is taken on the
   # network, so rewrite it on every activation.
@@ -112,6 +119,26 @@
           HIDKeyboardModifierMappingDst = 30064771072; # 0x700000000 no action
         }
       ];
+    };
+  };
+
+  launchd.daemons = {
+    # Keep buffers below 32 MiB (aggressive sizes can degrade Wi-Fi); raise
+    # kern.ipc.maxsockbuf first so the 8 MiB autotuning caps are not clamped.
+    sysctl-throughput = {
+      serviceConfig = {
+        ProgramArguments = [
+          "/usr/sbin/sysctl"
+          "-w"
+          "kern.ipc.maxsockbuf=16777216"
+          "net.inet.tcp.win_scale_factor=7"
+          "net.inet.tcp.autorcvbufmax=8388608"
+          "net.inet.tcp.autosndbufmax=8388608"
+        ];
+        RunAtLoad = true;
+        StandardOutPath = "/var/log/sysctl-throughput.log";
+        StandardErrorPath = "/var/log/sysctl-throughput.log";
+      };
     };
   };
 
