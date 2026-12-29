@@ -1,5 +1,4 @@
 {
-  lib,
   fetchFromGitHub,
   llama-cpp,
 }:
