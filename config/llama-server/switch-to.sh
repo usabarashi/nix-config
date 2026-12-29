@@ -652,6 +652,9 @@ os.execv(sys.argv[1], sys.argv[1:])
         --port "$PORT" \
         --concurrency 1 \
         --context 65536 \
+        --prefix-cache-entries 2 \
+        --prefix-checkpoint-prompt-end initial \
+        --kv-storage q4_gs32_zpf16 \
         --dflash \
         --dflash-n-draft 7 \
         "$@" \
