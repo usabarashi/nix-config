@@ -43,6 +43,8 @@ STOP_TIMEOUT="${LLAMA_STOP_TIMEOUT:-60}"
 MUSE_INFERENCE_HOME="${MUSE_INFERENCE_HOME:-$HOME/.local/share/muse-inference}"
 MUSE_INFERENCE_BIN="$MUSE_INFERENCE_HOME/venv/bin/muse-inference"
 MUSE_INFERENCE_MODEL_FILE="$MUSE_INFERENCE_HOME/hf-cache/hub/models--meta-models--Muse-Glimmer-1.5-30B-ExecuTorch/snapshots/e290bb1556dce9ffc4d90b19ee819ea3b5ad89f9/metal-int4-text/model.pte"
+MUSE_INFERENCE_MODEL_SIZE=16239454976
+MUSE_INFERENCE_VERIFIED_FILE="$MUSE_INFERENCE_HOME/model.verified"
 
 rotate_log() {
     if [ -f "$LOG" ] && [ "$(stat -f%z "$LOG" 2>/dev/null || echo 0)" -gt "$MAX_LOG_SIZE" ]; then
@@ -152,7 +154,7 @@ kill_server() {
     if [ -n "$filtered" ]; then
         for pid in $filtered; do
             kind=$(pid_file_kind "$pid" || true)
-            if [ "$kind" = "muse-inference" ]; then
+            if [ "$kind" = "muse-inference" ] && is_our_group_leader "$pid"; then
                 groups="$groups $pid"
             else
                 term_pids="$term_pids $pid"
@@ -162,9 +164,14 @@ kill_server() {
             kill -TERM $term_pids 2>/dev/null || true
         fi
         # muse-inference spawns a worker in the same session; stop the whole
-        # process group so no orphaned worker survives.
+        # process group so no orphaned worker survives, but only after
+        # re-checking the PID/start-time/PGID identity and member commands.
         for pid in $groups; do
-            signal_process_group "$pid" SIGTERM
+            if is_our_group_leader "$pid"; then
+                signal_process_group "$pid" SIGTERM || kill -TERM "$pid" 2>/dev/null || true
+            else
+                kill -TERM "$pid" 2>/dev/null || true
+            fi
         done
         # Give the server time to save slot/disk caches before forcing exit.
         wait_ticks=$((STOP_TIMEOUT * 2))
@@ -189,7 +196,7 @@ kill_server() {
                 fi
             done
             for pid in $groups; do
-                signal_process_group "$pid" SIGKILL
+                signal_process_group "$pid" SIGKILL || true
             done
             sleep 1
         elif [ "$elapsed" -gt 20 ]; then
@@ -234,12 +241,44 @@ pid_file_kind() {
     return 1
 }
 
+is_our_group_leader() {
+    local pid=$1 pgid
+    is_managed_pid "$pid" || return 1
+    [ "$(pid_file_kind "$pid" 2>/dev/null || true)" = "muse-inference" ] || return 1
+    pgid=$(ps -p "$pid" -o pgid= 2>/dev/null | tr -d ' ' || true)
+    [ "$pgid" = "$pid" ]
+}
+
 signal_process_group() {
     local pid=$1 sig=$2
     "$PYTHON3" - "$pid" "$sig" <<'PY'
-import os, signal, sys
+import os, signal, subprocess, sys
+pid = int(sys.argv[1])
+sig = getattr(signal, sys.argv[2])
+allowed = ("muse-inference", "muse_glimmer_batching_worker")
 try:
-    os.killpg(int(sys.argv[1]), getattr(signal, sys.argv[2]))
+    out = subprocess.check_output(["ps", "-axo", "pid=,pgid=,command="], text=True)
+except Exception:
+    sys.exit(1)
+members = []
+for line in out.splitlines():
+    parts = line.split(None, 2)
+    if len(parts) < 3:
+        continue
+    try:
+        mpid, mpgid = int(parts[0]), int(parts[1])
+    except ValueError:
+        continue
+    if mpgid == pid:
+        members.append((mpid, parts[2]))
+if not members:
+    sys.exit(0)
+for mpid, cmd in members:
+    if not any(a in cmd for a in allowed):
+        print(f"refusing to signal process group {pid}: unexpected member {mpid}: {cmd}", file=sys.stderr)
+        sys.exit(1)
+try:
+    os.killpg(pid, sig)
 except ProcessLookupError:
     pass
 PY
@@ -247,14 +286,24 @@ PY
 
 process_group_alive() {
     "$PYTHON3" - "$1" <<'PY'
-import os, sys
+import subprocess, sys
+pid = int(sys.argv[1])
+allowed = ("muse-inference", "muse_glimmer_batching_worker")
 try:
-    os.killpg(int(sys.argv[1]), 0)
-except ProcessLookupError:
+    out = subprocess.check_output(["ps", "-axo", "pid=,pgid=,command="], text=True)
+except Exception:
     sys.exit(1)
-except PermissionError:
-    sys.exit(0)
-sys.exit(0)
+for line in out.splitlines():
+    parts = line.split(None, 2)
+    if len(parts) < 3:
+        continue
+    try:
+        mpgid = int(parts[1])
+    except ValueError:
+        continue
+    if mpgid == pid and any(a in parts[2] for a in allowed):
+        sys.exit(0)
+sys.exit(1)
 PY
 }
 
@@ -583,6 +632,18 @@ require_muse_inference() {
         echo "ERROR: run $hint to download the model" | tee -a "$LOG" >&2
         return 1
     fi
+    if [ ! -f "$MUSE_INFERENCE_VERIFIED_FILE" ]; then
+        local hint="$HOME/.config/llama-server/setup-muse-inference.sh"
+        echo "ERROR: muse-inference model is not verified; run $hint" | tee -a "$LOG" >&2
+        return 1
+    fi
+    local actual_size
+    actual_size=$(/usr/bin/stat -L -f%z "$MUSE_INFERENCE_MODEL_FILE" 2>/dev/null || echo 0)
+    if [ "$actual_size" != "$MUSE_INFERENCE_MODEL_SIZE" ]; then
+        local hint="$HOME/.config/llama-server/setup-muse-inference.sh"
+        echo "ERROR: muse-inference model size mismatch ($actual_size); run $hint" | tee -a "$LOG" >&2
+        return 1
+    fi
 }
 
 launch_muse_inference() {
@@ -602,7 +663,11 @@ launch_muse_inference() {
         PYTHONUNBUFFERED=1 \
         "$PYTHON3" -c '
 import os, sys
-os.setsid()
+try:
+    os.setsid()
+except OSError as exc:
+    print(f"muse-inference: setsid failed: {exc}", file=sys.stderr)
+    sys.exit(1)
 os.execv(sys.argv[1], sys.argv[1:])
 ' "$MUSE_INFERENCE_BIN" serve \
         --host 127.0.0.1 \
