@@ -1,5 +1,4 @@
 #!/bin/bash
-# Expands @switchTo@ / @python3@ at build time.
 set -euo pipefail
 
 SWITCH_TO="@switchTo@"

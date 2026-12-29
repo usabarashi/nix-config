@@ -1,5 +1,4 @@
 #!/bin/bash
-# Expands @llamaServer@ / @python3@ at build time.
 set -euo pipefail
 
 LLAMA_BIN="@llamaServer@"
@@ -24,7 +23,6 @@ os.execv(sys.argv[2], sys.argv[2:])
 ' "$LOCK_FILE" "$0" "$@"
 fi
 
-# API port for Pi / Pi Roam / SwiftBar.
 PORT=18080
 # Retired prompt-proxy upstream port; only inspected while its PID file exists.
 LEGACY_PORT=18081
@@ -541,8 +539,6 @@ require_file() {
     fi
 }
 
-# Build the shared argument list once so both local and HF start paths use the
-# same flags. Callers may override UBATCH/CACHE_RAM per model.
 launch_server() {
     local mode=$1 source=$2 alias=$3 cache_ram=$4
     shift 4
@@ -737,14 +733,10 @@ case "${first_param:-qwen4}" in
         warmup_server "gemma4-26b-a4b-it-qat-q4_0" "$SERVER_PID"
         ;;
     muse | muse-glimmer)
-        # Meta's muse-inference engine (macOS 26.2+), 64K context, DFlash2 with
-        # the default 7 draft tokens. The isolated venv/model are installed by
-        # setup-muse-inference.sh; llama.cpp remains the engine for Qwen/Gemma.
         start_muse_inference "glimmer_1_5"
         warmup_server "glimmer_1_5" "$SERVER_PID"
         ;;
     muse-llama)
-        # llama.cpp fallback using the existing LayerFit model (1M context).
         start_model_local \
             "$MODEL_FILE_MUSE" \
             "muse-glimmer-1.5-30b-layerfit-q4_k_xl" \
@@ -756,7 +748,6 @@ case "${first_param:-qwen4}" in
         warmup_server "muse-glimmer-1.5-30b-layerfit-q4_k_xl" "$SERVER_PID"
         ;;
     muse-meta)
-        # Experimental Meta official INT4-Q4_K at 32K, text only.
         check_official_muse_files || exit 1
         start_model_local \
             "$MODEL_FILE_MUSE_META" \
@@ -769,7 +760,6 @@ case "${first_param:-qwen4}" in
         warmup_server "muse-glimmer-1.5-30b-meta-int4-q4k" "$SERVER_PID"
         ;;
     muse-dflash)
-        # Experimental Meta official INT4-Q4_K + bundled DFlash drafter at 32K.
         check_official_muse_files || exit 1
         start_model_local \
             "$MODEL_FILE_MUSE_META" \

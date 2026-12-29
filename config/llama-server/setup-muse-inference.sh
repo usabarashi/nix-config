@@ -1,7 +1,4 @@
 #!/bin/bash
-# Installs Muse Glimmer's muse-inference into an isolated venv and downloads
-# the model into an isolated HF cache. Nothing is installed in the global or
-# user Python environment.
 set -euo pipefail
 
 UV="@uv@"
@@ -54,11 +51,9 @@ cleanup() {
     trap - EXIT
     if [ "$rebuild_started" -eq 1 ]; then
         if [ -n "$old_venv_backup" ] && { [ -e "$old_venv_backup" ] || [ -L "$old_venv_backup" ]; }; then
-            # Old venv was moved aside: discard the partial new one and restore it.
             rm -rf "$VENV"
             mv "$old_venv_backup" "$VENV" || true
         elif [ "$had_old" -eq 0 ]; then
-            # No old venv existed: remove a partially created new one.
             rm -rf "$VENV"
         fi
     fi

@@ -66,7 +66,7 @@ def make_chunk(seed: int, idx: int, chars: int) -> str:
 
 
 def build_conversation(name: str, target_tokens: int, seed: int, with_reasoning: bool = False):
-    # Approx 1.4 chars per token for this mixed Japanese/English fixture.
+    # Approx 1.85 chars per token for this mixed Japanese/English fixture.
     chars = int(target_tokens * 1.85)
     msgs = [{"role": "system", "content": f"あなたは日本語で回答する開発アシスタントです。会話ID={name}。ツール定義と順序を保持し、推測で修正せず確認してから作業してください。" + make_chunk(seed, 0, 300)}]
     i = 1
@@ -244,7 +244,6 @@ def summarize(name, extra, r):
 
 def cmd_cycle(args):
     # Realistic A -> B -> A cycle, or a fixed-history variant for strict cache comparison.
-    # Each new user turn keeps the previous assistant turn (actual response unless --fixed-history).
     def assistant(r, rep, name):
         if args.fixed_history:
             content = f"固定応答 {name}-{rep}: 要点を確認しました。"
@@ -308,7 +307,6 @@ def cmd_image(args):
 
 
 def cmd_speed(args):
-    # 3 short requests after warmup on a fixed ~target-length prompt; mostly measures pp + tg.
     msgs = build_conversation("speed", args.target_tokens, args.seed) + [{"role":"user","content":"ローカルLLMで長い会話の再利用を改善する方法を、日本語で300文字程度にまとめてください。"}]
     results = []
     for i in range(args.reps):
