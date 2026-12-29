@@ -33,9 +33,6 @@
       },
       "llamacpp-local/glimmer_1_5": {
         "reserveTokens": 8192
-      },
-      "llamacpp-local/muse-glimmer-1.5-30b-layerfit-q4_k_xl": {
-        "reserveTokens": 8192
       }
     }
   },

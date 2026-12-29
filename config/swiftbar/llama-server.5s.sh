@@ -79,7 +79,7 @@ except Exception:
     printf '%s' "$raw" | "$PYTHON3" -c '
 import json, sys
 status_alias = sys.argv[1]
-known = ("qwen4", "gemma4", "muse-glimmer", "glimmer_1_5")
+known = ("qwen4", "gemma4", "glimmer_1_5")
 try:
     d = json.load(sys.stdin)
     ids = [m.get("id") for m in (d.get("data") or d.get("models") or []) if isinstance(m, dict) and m.get("id")]
@@ -102,9 +102,6 @@ model_display() {
     local alias=$1
     case "$alias" in
         glimmer_1_5)           DISPLAY="MUSE GLIMMER 1.5 30B" ; MEM="Meta INT4 PTE + DFlash" ;;
-        *muse-glimmer*dflash*) DISPLAY="MUSE GLIMMER 1.5 DFLASH" ; MEM="14.6 + 1.8 GiB GGUF" ;;
-        *muse-glimmer*meta*)   DISPLAY="MUSE GLIMMER 1.5 META" ; MEM="14.6 GiB GGUF" ;;
-        *muse-glimmer*)        DISPLAY="MUSE GLIMMER 1.5 30B" ; MEM="14.6 GiB GGUF" ;;
         *gemma4*)              DISPLAY="GEMMA4 26B A4B" ; MEM="13.4 GiB GGUF +1.1 mmproj" ;;
         *qwen4*-ja-clean*)     DISPLAY="QWEN4 35B JA" ; MEM="33.6 GiB GGUF" ;;
         *)                     DISPLAY=$(echo "$alias" | grep -oE '^[[:alpha:]]+' | tr '[:lower:]' '[:upper:]' || true)
@@ -165,7 +162,7 @@ if is_running; then
         gemma4_gray="" ; muse_gray="" ; qwen4_ja_gray=""
         case "$ALIAS" in
             *gemma4*)       gemma4_gray="color=gray" ;;
-            *muse-glimmer* | glimmer_1_5) muse_gray="color=gray" ;;
+            glimmer_1_5) muse_gray="color=gray" ;;
             *qwen4*-ja-clean*) qwen4_ja_gray="color=gray" ;;
         esac
         echo "Switch to Gemma4 26B A4B | bash=$SWITCH_TO param1=gemma4 terminal=false refresh=5s ${gemma4_gray}"

@@ -350,24 +350,6 @@ stop_failed_upstream() {
 MODEL_DIR_JA="$HOME/.cache/llama-server/models/Qwen4-ja-clean-Q4_K_M"
 MODEL_FILE_JA="$MODEL_DIR_JA/Qwen4-35B-A3B-ja-clean_Q4_K_M.gguf"
 
-# Chat model: netprojects/Muse-Glimmer-1.5-30B-GGUF — Meta's Muse Glimmer 1.5 30B
-# (Apache-2.0 + Meta Usage Policy) quantized with NetProjects' LayerFit recipe.
-# Text only: the repo's mmproj files are not downloaded or loaded. The file tracks
-# `main`, so verify a fresh download against the Hugging Face LFS digest:
-#   15686287648 bytes  d9d11f3e54d5b180ebe8a7e923fd04d6f0ebe18735cbed7f6c1bd1a49d874303
-#   mkdir -p "$MODEL_DIR_MUSE" && cd "$MODEL_DIR_MUSE"
-#   curl -L -O https://huggingface.co/netprojects/Muse-Glimmer-1.5-30B-GGUF/resolve/main/Muse-Glimmer-1.5-30B-LayerFit-Q4_K_XL.gguf
-#   shasum -a 256 Muse-Glimmer-1.5-30B-LayerFit-Q4_K_XL.gguf
-MODEL_DIR_MUSE="$HOME/.cache/llama-server/models/Muse-Glimmer-1.5-30B-LayerFit-Q4_K_XL"
-MODEL_FILE_MUSE="$MODEL_DIR_MUSE/Muse-Glimmer-1.5-30B-LayerFit-Q4_K_XL.gguf"
-
-# Official Meta Muse Glimmer 1.5 INT4-Q4_K and bundled DFlash drafter. Both files
-# must be verified against the Hugging Face LFS digests before use:
-#   https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF
-MODEL_DIR_MUSE_META="$HOME/.cache/llama-server/models/Muse-Glimmer-1.5-30B-Meta-INT4-Q4_K"
-MODEL_FILE_MUSE_META="$MODEL_DIR_MUSE_META/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"
-DRAFT_FILE_MUSE_META="$MODEL_DIR_MUSE_META/dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"
-
 # Warmup: pre-compile Metal pipelines and fault model pages into memory.
 # lsof has no timeout flag, so the caller's timer bounds it.
 # Status: 0 = pid on stdout, 1 = no listener, 2 = inconclusive.
@@ -696,11 +678,6 @@ start_muse_inference() {
     launch_muse_inference "$alias" "$@"
 }
 
-check_official_muse_files() {
-    require_file "Muse official model" "$MODEL_FILE_MUSE_META" || return 1
-    require_file "Muse DFlash draft model" "$DRAFT_FILE_MUSE_META" || return 1
-}
-
 first_param=${1:-}
 first_param=${first_param#param1=}
 case "${first_param:-qwen4}" in
@@ -735,43 +712,6 @@ case "${first_param:-qwen4}" in
     muse | muse-glimmer)
         start_muse_inference "glimmer_1_5"
         warmup_server "glimmer_1_5" "$SERVER_PID"
-        ;;
-    muse-llama)
-        start_model_local \
-            "$MODEL_FILE_MUSE" \
-            "muse-glimmer-1.5-30b-layerfit-q4_k_xl" \
-            0 \
-            -c 1048576 \
-            --temp 1.0 --top-p 0.95 --top-k 64 \
-            --reasoning-effort low \
-            --no-mmproj
-        warmup_server "muse-glimmer-1.5-30b-layerfit-q4_k_xl" "$SERVER_PID"
-        ;;
-    muse-meta)
-        check_official_muse_files || exit 1
-        start_model_local \
-            "$MODEL_FILE_MUSE_META" \
-            "muse-glimmer-1.5-30b-meta-int4-q4k" \
-            0 \
-            -c 32768 \
-            --temp 1.0 --top-p 0.95 --top-k 64 \
-            --reasoning-effort low \
-            --no-mmproj
-        warmup_server "muse-glimmer-1.5-30b-meta-int4-q4k" "$SERVER_PID"
-        ;;
-    muse-dflash)
-        check_official_muse_files || exit 1
-        start_model_local \
-            "$MODEL_FILE_MUSE_META" \
-            "muse-glimmer-1.5-30b-meta-int4-q4k-dflash" \
-            0 \
-            -c 32768 \
-            --temp 1.0 --top-p 0.95 --top-k 64 \
-            --reasoning-effort low \
-            --no-mmproj \
-            --model-draft "$DRAFT_FILE_MUSE_META" \
-            --spec-type draft-dflash --spec-draft-n-max 15 -ngld 99
-        warmup_server "muse-glimmer-1.5-30b-meta-int4-q4k-dflash" "$SERVER_PID"
         ;;
     stopped)
         kill_server
