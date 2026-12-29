@@ -46,12 +46,12 @@ import json, sys
 try:
     with open(sys.argv[1]) as f:
         d = json.load(f)
-    print("\t".join(str(d.get(k) or "") for k in ("state", "alias", "pid", "reason")))
+    print("\x1f".join(str(d.get(k) or "") for k in ("state", "alias", "pid", "reason")))
 except Exception:
     pass
 PY
     ) || true
-    IFS=$'\t' read -r STATUS_STATE STATUS_ALIAS STATUS_PID STATUS_REASON <<< "$fields" || true
+    IFS=$'\x1f' read -r STATUS_STATE STATUS_ALIAS STATUS_PID STATUS_REASON <<< "$fields" || true
 }
 
 # Read the active model from the server itself rather than assuming the first
@@ -127,7 +127,7 @@ read_status
 
 if is_running; then
     ALIAS=$(get_model_alias)
-    if [ -z "$ALIAS" ] && [ "$STATUS_STATE" = "ready" ] && [ -n "$STATUS_ALIAS" ]; then
+    if [ -z "$ALIAS" ] && [ "$STATUS_STATE" = "ready" ] && [ -n "$STATUS_ALIAS" ] && [ -n "$PID" ] && [ "$PID" = "$STATUS_PID" ]; then
         ALIAS="$STATUS_ALIAS"
     fi
     CPU=$(get_cpu "$PID")

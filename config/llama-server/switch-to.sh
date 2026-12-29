@@ -546,6 +546,7 @@ launch_server() {
     local llama_pid=$!
     if ! write_pid_file "$LLAMA_PID_FILE" "$llama_pid"; then
         stop_failed_upstream "$llama_pid" "${PID_START_TIME:-}"
+        write_status failed "$alias" "" startup-failed "failed to record server PID"
         return 1
     fi
     write_status starting "$alias" "$llama_pid" "" ""
@@ -662,6 +663,7 @@ os.execv(sys.argv[1], sys.argv[1:])
     local muse_pid=$!
     if ! write_pid_file "$LLAMA_PID_FILE" "$muse_pid" "muse-inference"; then
         stop_failed_upstream "$muse_pid" "${PID_START_TIME:-}"
+        write_status failed "$alias" "" startup-failed "failed to record server PID"
         return 1
     fi
     write_status starting "$alias" "$muse_pid" "" ""
