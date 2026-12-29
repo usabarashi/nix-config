@@ -28,4 +28,15 @@ in
   (_final: prev: {
     cacertSecure = (cacertDistrust { inherit (prev) lib; }).secure prev.cacert;
   })
+
+  # Clang 23 makes incompatible pointer types a hard error; zig 0.16.0's
+  # generated bootstrap C relies on the previous warning behavior.
+  (_final: prev: {
+    zig_0_16 = prev.zig_0_16.overrideAttrs (oldAttrs: {
+      env = (oldAttrs.env or { }) // {
+        NIX_CFLAGS_COMPILE =
+          (oldAttrs.env.NIX_CFLAGS_COMPILE or "") + " -Wno-error=incompatible-pointer-types";
+      };
+    });
+  })
 ]

@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-// Stdio MCP server for web search, spawned by llama-server
-// (--mcp-servers-config). Node builtins only.
-//
 // Tavily when a key resolves, DuckDuckGo and Bing scraped otherwise; all are
 // fixed origins, the model supplies only a query, and redirects are refused.
 // read_page also goes to Tavily, so no model-named page is fetched here.

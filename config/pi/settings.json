@@ -1,8 +1,8 @@
 {
   "$schema": "https://pi.dev/schemas/settings.schema.json",
   "enableAnalytics": false,
-  "defaultProvider": "fireworks",
-  "defaultModel": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast",
+  "defaultProvider": "opencode-go",
+  "defaultModel": "deepseek-v4.1-flash",
   "hideThinkingBlock": true,
   "defaultTools": [
     "+codemode"
@@ -11,12 +11,12 @@
     "opencode-go/*",
     "openai/*",
     "google-vertex/*",
-    "llamacpp-local/*",
+    "local/*",
     "cursor/*",
     "fireworks/**"
   ],
   "modelThinkingLevels": {
-    "llamacpp-local/gemma4-26b-a4b-it-qat-q4_0": "off"
+    "local/gemma4-26b-a4b-it-qat-q4_0": "off"
   },
   "packages": [
     "npm:@rahularya01/pi-cursor@1.4.39",
@@ -25,15 +25,18 @@
   ],
   "compaction": {
     "modelOverrides": {
-      "llamacpp-local/qwen4-35b-a3b-ja-clean": {
+      "local/qwen4-35b-a3b-ja-clean": {
         "reserveTokens": 16384
       },
-      "llamacpp-local/gemma4-26b-a4b-it-qat-q4_0": {
+      "local/gemma4-26b-a4b-it-qat-q4_0": {
+        "reserveTokens": 8192
+      },
+      "local/glimmer_1_5": {
         "reserveTokens": 8192
       }
     }
   },
-  "lastChangelogVersion": "1.10.0",
+  "lastChangelogVersion": "1.12.0",
   "extensionChangelogVersions": {
     "{\"source\":\"npm:@rahularya01/pi-cursor@1.4.39\",\"scope\":\"user\"}": "1.4.39",
     "{\"source\":\"npm:pi-advisor-flow@0.19.0\",\"scope\":\"user\"}": "0.19.0"

@@ -80,6 +80,11 @@
             ''
           );
         };
+
+        # nixd 2.9.4 does not build against LLVM 23; apply upstream fix (nixd#949).
+        nixd = pkgs.nixd.overrideAttrs (oldAttrs: {
+          patches = (oldAttrs.patches or [ ]) ++ [ ./packages/nixd-llvm23.patch ];
+        });
       in
       {
         apps = {
@@ -87,18 +92,16 @@
           mac14-10 = mkApplyApp "mac14-10";
         };
 
-        # llama.cpp with the Web UI date patch, for the SwiftBar `Qwen4 35B`
-        # entry only (modules/shared/llm.nix). The daily models keep the plain build.
-        packages = {
-          llama-cpp-qwen4 = import ./packages/llama-cpp-qwen4.nix { inherit pkgs; };
+        packages = nixpkgs.lib.optionalAttrs (system == "aarch64-darwin") {
+          llama-cpp-disk-cache = pkgs.callPackage ./packages/llama-cpp-disk-cache.nix { };
         };
 
         formatter = pkgs.nixfmt-tree;
 
         devShells.default = pkgs.mkShell {
-          packages = with pkgs; [
+          packages = [
             nixd
-            nixfmt-tree
+            pkgs.nixfmt-tree
           ];
         };
       }

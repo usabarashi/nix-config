@@ -23,36 +23,26 @@ let
         disabledTests = (old.disabledTests or [ ]) ++ [ "test-metal-graph-optimize" ];
       });
 
-  llamaCppQwen4 = pkgs.customPackages.llama-cpp-qwen4;
-
-  # Search MCP for the built-in Web UI; needs no API key.
-  webSearchMcp = pkgs.customPackages.web-search-mcp;
-  promptProxy = pkgs.customPackages.llama-prompt-proxy;
-  llamaMcpConfig = pkgs.writeText "llama-mcp.json" (
-    builtins.toJSON {
-      mcpServers.websearch = {
-        command = "${webSearchMcp}/bin/web-search-mcp";
-        timeout_ms = 30000;
-      };
-    }
-  );
-
   # Built at nix build time — store paths baked in, no TCC issues.
   # Must be executable in store (SwiftBar calls store path directly via plugin's SWITCH_TO)
   switchTo = pkgs.runCommandLocal "switch-to.sh" { } ''
     cp ${
       pkgs.replaceVars ../../config/llama-server/switch-to.sh {
         llamaServer = "${llamaCpp}/bin/llama-server";
-        llamaServerQwen4 = "${llamaCppQwen4}/bin/llama-server";
-        promptProxy = "${promptProxy}/bin/llama-prompt-proxy";
         python3 = "${pkgs.python3}/bin/python3";
       }
     } "$out"
     chmod +x "$out"
   '';
 
+  setupMuseInference = pkgs.replaceVars ../../config/llama-server/setup-muse-inference.sh {
+    uv = "${pkgs.uv}/bin/uv";
+    python313 = "${pkgs.python313}/bin/python3.13";
+  };
+
   plugin = pkgs.replaceVars ../../config/swiftbar/llama-server.5s.sh {
     switchTo = "${switchTo}";
+    python3 = "${pkgs.python3}/bin/python3";
   };
 
   swiftbarPackages = [ pkgs.swiftbar ];
@@ -72,26 +62,19 @@ in
           "${homeDirectory}/.cache/llama-server"
           "${homeDirectory}/.cache/llama-server/models"
           "${homeDirectory}/.cache/llama-server-slots"
+          "${homeDirectory}/.local/share/muse-inference"
         ])
         ++ (map (d: "run mkdir -p '${d}'") swiftbarDirectories)
       )
     );
 
     file = {
-      ".config/llama-server/webui-defaults.json" = {
-        source = ../../config/llama-server/webui-defaults.json;
-      };
-      # PLaMo 3 Translate's own chat template with tools tolerated: the Web UI
-      # attaches built-in tools to every request, which the upstream template
-      # rejects with raise_exception (see the file header).
-      ".config/llama-server/plamo-chat-template.jinja" = {
-        source = ../../config/llama-server/plamo-chat-template.jinja;
-      };
-      ".config/llama-server/mcp.json" = {
-        source = llamaMcpConfig;
-      };
       ".config/llama-server/switch-to.sh" = {
         source = switchTo;
+        executable = true;
+      };
+      ".config/llama-server/setup-muse-inference.sh" = {
+        source = setupMuseInference;
         executable = true;
       };
       "Library/Application Support/SwiftBar/Plugins/llama-server.5s.sh" = {

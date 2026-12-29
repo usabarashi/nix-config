@@ -1,14 +1,5 @@
 {
   "mcpServers": {
-    "voicevox": {
-      "command": "voicevox-mcp-server",
-      "args": [],
-      "timeout": 120
-    },
-    "library": {
-      "url": "https://library-mcp.usabarashi.net/mcp",
-      "timeout": 120
-    },
     "chrome-devtools": {
       "command": "chrome-devtools-mcp",
       "args": [
@@ -20,9 +11,27 @@
       ],
       "timeout": 120
     },
-    "home-agents": {
-      "url": "https://home-agents-mcp-public.usabarashi.net/mcp",
+    "voicevox": {
+      "command": "voicevox-mcp-server",
+      "args": [],
+      "timeout": 120
+    },
+    "library": {
+      "url": "https://library-mcp.usabarashi.net/mcp",
+      "timeout": 120
+    },
+    "pi-roam": {
+      "url": "https://pi-roam-mcp.usabarashi.net/mcp",
       "timeout": 180
+    },
+    "muse": {
+      "url": "https://muse-mcp.usabarashi.net/mcp",
+      "timeout": 120
+    },
+    "websearch": {
+      "command": "web-search-mcp",
+      "args": [],
+      "timeout": 120
     }
   }
 }

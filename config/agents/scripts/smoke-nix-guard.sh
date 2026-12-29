@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# nix-agent-guard smoke test: parser/policy harness (no Nix daemon required).
 
 set -euo pipefail
 
@@ -15,6 +14,9 @@ trap 'rm -rf "$TMP"' EXIT
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "ok: $*"; }
+# Substring match without a pipe. Quiet grep on a pipe is racy under pipefail:
+# grep exits on the first match and the writer can die with SIGPIPE.
+contains() { [[ "$1" == *"$2"* ]]; }
 
 cat > "$TMP/mock-nix" <<'MOCK'
 #!/usr/bin/env bash
@@ -66,7 +68,7 @@ expect_contains() {
     st=$?
     set -e
     [ "$st" -eq 0 ] || fail "$desc (exit $st): $(cat "$TMP/err")"
-    echo "$out" | grep -qF "$needle" || fail "$desc: output missing '$needle': $out"
+    contains "$out" "$needle" || fail "$desc: output missing '$needle': $out"
     pass "$desc"
 }
 
@@ -98,12 +100,12 @@ expect_allow "build --impure (workspace root only)" build --impure .#formatter -
 expect_allow "--no-link only" build .#formatter --no-link
 
 out="$(run_guard develop .#devShells.aarch64-darwin.default --command echo hi)"
-echo "$out" | grep -qF 'argv=<develop><--no-update-lock-file><--no-write-lock-file><.#devShells.aarch64-darwin.default><--command><echo><hi>' \
+contains "$out" 'argv=<develop><--no-update-lock-file><--no-write-lock-file><.#devShells.aarch64-darwin.default><--command><echo><hi>' \
     || fail "develop lock-flags/payload ordering wrong: $out"
 pass "develop lock flags inserted before --command; payload verbatim"
-echo "$out" | grep -qF 'env.NIX_CONFIG=<unset>' || fail "NIX_CONFIG not scrubbed: $out"
-echo "$out" | grep -qF 'env.NIX_REMOTE=daemon' || fail "NIX_REMOTE not forced: $out"
-echo "$out" | grep -qF "env.NIX_CONFIG_HOME=$AGENT_TMP_DIR/nix/config" \
+contains "$out" 'env.NIX_CONFIG=<unset>' || fail "NIX_CONFIG not scrubbed: $out"
+contains "$out" 'env.NIX_REMOTE=daemon' || fail "NIX_REMOTE not forced: $out"
+contains "$out" "env.NIX_CONFIG_HOME=$AGENT_TMP_DIR/nix/config" \
     || fail "NIX_CONFIG_HOME not redirected: $out"
 pass "env scrub + NIX_*_HOME redirection"
 
@@ -134,19 +136,19 @@ expect_allow "fmt with -- and a path" fmt -- ./flake.nix
 expect_deny "fmt -- with outside path" fmt -- /etc/passwd
 
 out="$(run_guard fmt)"
-echo "$out" | grep -qF 'argv=<fmt><--no-update-lock-file><--no-write-lock-file>' \
+contains "$out" 'argv=<fmt><--no-update-lock-file><--no-write-lock-file>' \
     || fail "fmt does not receive lock flags: $out"
 pass "fmt receives lock flags"
 
 out="$(run_guard flake update)"
-echo "$out" | grep -qF 'argv=<flake><update>' \
+contains "$out" 'argv=<flake><update>' \
     || fail "flake update argv is not exactly <flake><update>: $out"
-if echo "$out" | grep -qF -- '--no-write-lock-file'; then
+if contains "$out" '--no-write-lock-file'; then
     fail "flake update received lock-policy flags: $out"
 fi
 pass "flake update receives no lock-policy flags"
 out="$(run_guard flake check)"
-echo "$out" | grep -qF 'argv=<flake><check><--no-update-lock-file><--no-write-lock-file>' \
+contains "$out" 'argv=<flake><check><--no-update-lock-file><--no-write-lock-file>' \
     || fail "flake check lock flags wrong: $out"
 pass "flake check receives lock-policy flags"
 
@@ -204,7 +206,7 @@ set -e
 pass "nonexistent pinned nix fails closed"
 
 out="$(AGENT_NIX_REAL_BIN="$TMP/no-such-nix" run_guard build .#formatter --no-link)"
-echo "$out" | grep -qF 'argv=<build><--no-update-lock-file><--no-write-lock-file><.#formatter><--no-link>' \
+contains "$out" 'argv=<build><--no-update-lock-file><--no-write-lock-file><.#formatter><--no-link>' \
     || fail "env AGENT_NIX_REAL_BIN was not ignored: $out"
 pass "embedded pin ignores AGENT_NIX_REAL_BIN env"
 

@@ -151,7 +151,7 @@ esac
 # 5. Commands agents legitimately need; skipped for the alias check so a stray
 #    `alias.x` on these names never false-blocks. (git ignores an alias that
 #    shadows a builtin, so skipping the check here cannot enable alias
-#    expansion.) `fetch` belongs here now that section 4 allows it.
+#    expansion.)
 # ---------------------------------------------------------------------------
 case "$cmd" in
   status | diff | log | show | grep | shortlog | blame | whatchanged \

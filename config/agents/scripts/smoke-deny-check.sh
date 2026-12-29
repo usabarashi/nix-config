@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Regression tests for deny-check.sh.
 set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd -P)"
