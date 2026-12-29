@@ -39,7 +39,7 @@ home/                  User-level home-manager config per role
   private/             Personal packages and modules
   work/                Work packages and modules
 modules/
-  darwin/              nix-darwin modules (distrust-emudhra, netskope-ssl, karabiner, nix-maintenance, nix-settings, performance)
+  darwin/              nix-darwin modules (distrust-emudhra, netskope-ssl, karabiner, nix-maintenance, nix-settings)
   shared/              home-manager modules (git, terminal, neovim, vscode, agents, ...)
 packages/              Custom package definitions
 ```
@@ -89,13 +89,13 @@ See `config/nix-extra/*.example` for templates.
 - If manual `nix-store --gc` fails with "Operation not permitted", run from
   Terminal.app with Full Disk Access enabled
   (System Settings > Privacy & Security > Full Disk Access)
-- `modules/darwin/performance.nix` enables Reduce transparency and Reduce
-  motion, excludes `~/ghq` from Time Machine, and on AC power sets `sleep 0`
-  plus Wake for network access. Writing `com.apple.universalaccess` and
-  `tmutil` need the same Full Disk Access as `nix-store --gc`; without it,
-  activation warns and continues. `system.defaults.universalaccess` is not
-  used because nix-darwin writes that domain under `set -e` and a missing
-  grant would abort the rest of activation.
+- `hosts/mac14-9/default.nix` and `hosts/mac14-10/default.nix` enable Reduce
+  transparency and Reduce motion, disable automatic Time Machine backups and
+  Wake on LAN, and on AC power disable idle sleep. The defaults writes may fail
+  when the terminal running `darwin-rebuild` lacks Full Disk Access or
+  equivalent permissions, which can abort activation. AC-only `pmset -c`
+  stays in `postActivation` because `power.sleep.*` applies to every power
+  source.
 - `lib/cacert-distrust.nix` is the single list of roots distrusted for the eMudhra
   intermediate CA compromise. Activation drops them from Apple's `/etc/ssl/cert.pem`
   (`modules/darwin/distrust-emudhra.nix`) and, because that 2021 OpenBSD bundle has no

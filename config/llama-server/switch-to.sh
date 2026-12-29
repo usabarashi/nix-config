@@ -5,7 +5,7 @@ LLAMA_BIN="@llamaServer@"
 PYTHON3="@python3@"
 LOCK_FILE="$HOME/.cache/llama-server/switch-to.lock"
 
-# Hold a kernel flock for the script lifetime; released on exit or signal.
+# Hold a flock for the script lifetime; released on exit or signal.
 if [ -z "${SWITCH_TO_LOCKED:-}" ]; then
     mkdir -p "$(dirname "$LOCK_FILE")"
     exec "$PYTHON3" -c '
@@ -35,9 +35,8 @@ BATCH=4096
 UBATCH=1024
 STOP_TIMEOUT="${LLAMA_STOP_TIMEOUT:-60}"
 
-# Muse Glimmer via Meta's muse-inference. Its venv, Python packages, selection
-# state, and HF cache live under MUSE_INFERENCE_HOME (created by
-# setup-muse-inference.sh); nothing is installed in the user/global Python env.
+# Muse Glimmer's venv, selection state, and HF cache live under
+# MUSE_INFERENCE_HOME (created by setup-muse-inference.sh).
 MUSE_INFERENCE_HOME="${MUSE_INFERENCE_HOME:-$HOME/.local/share/muse-inference}"
 MUSE_INFERENCE_BIN="$MUSE_INFERENCE_HOME/venv/bin/muse-inference"
 MUSE_INFERENCE_MODEL_FILE="$MUSE_INFERENCE_HOME/hf-cache/hub/models--meta-models--Muse-Glimmer-1.5-30B-ExecuTorch/snapshots/e290bb1556dce9ffc4d90b19ee819ea3b5ad89f9/metal-int4-text/model.pte"
@@ -338,19 +337,12 @@ stop_failed_upstream() {
     rm -f "$LLAMA_PID_FILE"
 }
 
-# Chat model: satost112/Qwen4-35B-A3B-ja-clean (Skillbridge, Apache-2.0) — an
-# unofficial Japanese derivative that retunes lm_head and the last six layers only.
-# The GGUF is en0002's quantization, and the resolve URL tracks `main`, so verify a
-# fresh download against this locally measured digest (a local check, not upstream
-# attestation):
-#   36078192256 bytes  044009b4ec8215215fbdedf0add576d79bc121a66c69990cc633357307e769ef
-#   mkdir -p "$MODEL_DIR_JA" && cd "$MODEL_DIR_JA"
-#   curl -L -O https://huggingface.co/en0002/Qwen4-35B-A3B-ja-clean-GGUF/resolve/main/Qwen4-35B-A3B-ja-clean_Q4_K_M.gguf
-#   shasum -a 256 Qwen4-35B-A3B-ja-clean_Q4_K_M.gguf
+# satost112/Qwen4-35B-A3B-ja-clean (en0002 Q4_K_M): 36078192256 bytes,
+# sha256 044009b4ec8215215fbdedf0add576d79bc121a66c69990cc633357307e769ef
+# (locally measured, not upstream attestation).
 MODEL_DIR_JA="$HOME/.cache/llama-server/models/Qwen4-ja-clean-Q4_K_M"
 MODEL_FILE_JA="$MODEL_DIR_JA/Qwen4-35B-A3B-ja-clean_Q4_K_M.gguf"
 
-# Warmup: pre-compile Metal pipelines and fault model pages into memory.
 # lsof has no timeout flag, so the caller's timer bounds it.
 # Status: 0 = pid on stdout, 1 = no listener, 2 = inconclusive.
 listener_pid() {
