@@ -11,12 +11,12 @@
     "opencode-go/*",
     "openai/*",
     "google-vertex/*",
-    "llamacpp-local/*",
+    "local/*",
     "cursor/*",
     "fireworks/**"
   ],
   "modelThinkingLevels": {
-    "llamacpp-local/gemma4-26b-a4b-it-qat-q4_0": "off"
+    "local/gemma4-26b-a4b-it-qat-q4_0": "off"
   },
   "packages": [
     "npm:@rahularya01/pi-cursor@1.4.39",
@@ -25,18 +25,18 @@
   ],
   "compaction": {
     "modelOverrides": {
-      "llamacpp-local/qwen4-35b-a3b-ja-clean": {
+      "local/qwen4-35b-a3b-ja-clean": {
         "reserveTokens": 16384
       },
-      "llamacpp-local/gemma4-26b-a4b-it-qat-q4_0": {
+      "local/gemma4-26b-a4b-it-qat-q4_0": {
         "reserveTokens": 8192
       },
-      "llamacpp-local/muse-glimmer-1.5-30b-layerfit-q4_k_xl": {
+      "local/glimmer_1_5": {
         "reserveTokens": 8192
       }
     }
   },
-  "lastChangelogVersion": "1.10.0",
+  "lastChangelogVersion": "1.12.0",
   "extensionChangelogVersions": {
     "{\"source\":\"npm:@rahularya01/pi-cursor@1.4.39\",\"scope\":\"user\"}": "1.4.39",
     "{\"source\":\"npm:pi-advisor-flow@0.19.0\",\"scope\":\"user\"}": "0.19.0"
