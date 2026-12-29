@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# nix-agent-guard smoke test: parser/policy harness (no Nix daemon required).
 
 set -euo pipefail
 

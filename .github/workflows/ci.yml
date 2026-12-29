@@ -32,6 +32,15 @@ jobs:
     - name: Ban pipefail grep -q
       run: bash scripts/check-no-grep-q-pipe.sh
 
+    - name: Run repository tests
+      run: |
+        nix shell --inputs-from . nixpkgs#nodejs nixpkgs#jq -c bash -euo pipefail -c '
+          node --test packages/web-search-mcp/server.test.mjs
+          node --experimental-strip-types --test config/pi/extensions/usage-otel/usage.test.ts
+          bash config/agents/scripts/smoke-deny-check.sh
+          bash config/agents/scripts/smoke-nix-guard.sh
+        '
+
     - name: Home Manager activation dry-run
       run: python3 scripts/check-hm-activation-run.py
 

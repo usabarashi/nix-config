@@ -62,7 +62,7 @@ in
   # either `/login fireworks` (stores the fw_ key in auth.json) or export
   # FIREWORKS_API_KEY in the environment. models.json only declares what Pi
   # does not ship in its catalog:
-  # the local llama.cpp endpoint (llamacpp-local) and Fireworks Nexus Auto
+  # the local endpoint (local) and Fireworks Nexus Auto
   # (`auto` under the built-in fireworks provider, for Nexus accounts).
   home.file = {
     ".pi/agent/settings.json" = {

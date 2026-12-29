@@ -1,12 +1,11 @@
 #!/bin/bash
-# Expands @llamaServer@ / @python3@ at build time.
 set -euo pipefail
 
 LLAMA_BIN="@llamaServer@"
 PYTHON3="@python3@"
 LOCK_FILE="$HOME/.cache/llama-server/switch-to.lock"
 
-# Hold a kernel flock for the script lifetime; released on exit or signal.
+# Hold a flock for the script lifetime; released on exit or signal.
 if [ -z "${SWITCH_TO_LOCKED:-}" ]; then
     mkdir -p "$(dirname "$LOCK_FILE")"
     exec "$PYTHON3" -c '
@@ -24,7 +23,6 @@ os.execv(sys.argv[2], sys.argv[2:])
 ' "$LOCK_FILE" "$0" "$@"
 fi
 
-# API port for Pi / Pi Roam / SwiftBar.
 PORT=18080
 # Retired prompt-proxy upstream port; only inspected while its PID file exists.
 LEGACY_PORT=18081
@@ -32,13 +30,50 @@ LOG="$HOME/.cache/llama-server/llama-server.log"
 MAX_LOG_SIZE=104857600
 LLAMA_PID_FILE="$HOME/.cache/llama-server/llama-server.pid"
 PROXY_PID_FILE="$HOME/.cache/llama-server/llama-prompt-proxy.pid"
+STATUS_FILE="$HOME/.cache/llama-server/status.json"
 BATCH=4096
 UBATCH=1024
+STOP_TIMEOUT="${LLAMA_STOP_TIMEOUT:-60}"
+
+# Muse Glimmer's venv, selection state, and HF cache live under
+# MUSE_INFERENCE_HOME (created by setup-muse-inference.sh).
+MUSE_INFERENCE_HOME="${MUSE_INFERENCE_HOME:-$HOME/.local/share/muse-inference}"
+MUSE_INFERENCE_BIN="$MUSE_INFERENCE_HOME/venv/bin/muse-inference"
+MUSE_INFERENCE_MODEL_FILE="$MUSE_INFERENCE_HOME/hf-cache/hub/models--meta-models--Muse-Glimmer-1.5-30B-ExecuTorch/snapshots/e290bb1556dce9ffc4d90b19ee819ea3b5ad89f9/metal-int4-text/model.pte"
+MUSE_INFERENCE_MODEL_SIZE=16239454976
+MUSE_INFERENCE_VERIFIED_FILE="$MUSE_INFERENCE_HOME/model.verified"
 
 rotate_log() {
     if [ -f "$LOG" ] && [ "$(stat -f%z "$LOG" 2>/dev/null || echo 0)" -gt "$MAX_LOG_SIZE" ]; then
         mv "$LOG" "$LOG.old"
         echo "--- log rotated at $(date) ---"
+    fi
+}
+
+write_status() {
+    local state=$1 alias=${2:-} pid=${3:-} reason=${4:-} msg=${5:-}
+    local tmp
+    mkdir -p "$(dirname "$STATUS_FILE")"
+    tmp=$(mktemp "${STATUS_FILE}.XXXXXX") || return 0
+    if "$PYTHON3" - "$tmp" "$state" "$alias" "$pid" "$reason" "$msg" <<'PY'
+import json, sys, time
+path, state, alias, pid, reason, msg = sys.argv[1:7]
+obj = {
+    "state": state,
+    "alias": alias or None,
+    "pid": int(pid) if pid.isdigit() else None,
+    "reason": reason or None,
+    "message": msg or None,
+    "updated": int(time.time()),
+}
+with open(path, "w") as f:
+    json.dump(obj, f, ensure_ascii=False, sort_keys=True)
+    f.write("\n")
+PY
+    then
+        mv -f "$tmp" "$STATUS_FILE"
+    else
+        rm -f "$tmp"
     fi
 }
 
@@ -80,7 +115,8 @@ is_managed_pid() {
 }
 
 kill_server() {
-    local pids pid filtered="" alive file_pid pid_file ports_args
+    local pids pid filtered="" alive file_pid pid_file ports_args wait_ticks elapsed
+    local term_pids="" groups="" kind
     # Listeners only: `lsof -i :PORT` also matches browser client sockets.
     ports_args="-tiTCP:$PORT"
     # Guard the retired port on its proxy PID file so an unrelated listener on
@@ -113,23 +149,61 @@ kill_server() {
         fi
     done
     if [ -n "$filtered" ]; then
-        kill -TERM $filtered 2>/dev/null || true
-        for i in $(seq 1 10); do
+        for pid in $filtered; do
+            kind=$(pid_file_kind "$pid" || true)
+            if [ "$kind" = "muse-inference" ] && is_our_group_leader "$pid"; then
+                groups="$groups $pid"
+            else
+                term_pids="$term_pids $pid"
+            fi
+        done
+        if [ -n "$term_pids" ]; then
+            kill -TERM $term_pids 2>/dev/null || true
+        fi
+        # muse-inference spawns a worker in the same session; stop the whole
+        # process group so no orphaned worker survives, but only after
+        # re-checking the PID/start-time/PGID identity and member commands.
+        for pid in $groups; do
+            if is_our_group_leader "$pid"; then
+                signal_process_group "$pid" SIGTERM || kill -TERM "$pid" 2>/dev/null || true
+            else
+                kill -TERM "$pid" 2>/dev/null || true
+            fi
+        done
+        # Give the server time to save slot/disk caches before forcing exit.
+        wait_ticks=$((STOP_TIMEOUT * 2))
+        elapsed=0
+        for i in $(seq 1 "$wait_ticks"); do
             alive=0
             for pid in $filtered; do
                 kill -0 "$pid" 2>/dev/null && alive=1
             done
+            for pid in $groups; do
+                process_group_alive "$pid" && alive=1
+            done
             [ "$alive" -eq 0 ] && break
+            sleep 0.5
+            elapsed=$((elapsed + 1))
+        done
+        if [ "$alive" -ne 0 ]; then
+            echo "$(date) ERROR: server did not exit within ${STOP_TIMEOUT}s, forcing kill (pids:$filtered)" >> "$LOG"
+            for pid in $term_pids; do
+                if kill -0 "$pid" 2>/dev/null && is_managed_pid "$pid"; then
+                    kill -9 "$pid" 2>/dev/null || true
+                fi
+            done
+            for pid in $groups; do
+                signal_process_group "$pid" SIGKILL || true
+            done
             sleep 1
-        done
-        for pid in $filtered; do
-            if kill -0 "$pid" 2>/dev/null && is_managed_pid "$pid"; then
-                kill -9 "$pid" 2>/dev/null || true
-            fi
-        done
+        elif [ "$elapsed" -gt 20 ]; then
+            echo "$(date) stopped server gracefully in $((elapsed / 2))s" >> "$LOG"
+        fi
     fi
     rm -f "$LLAMA_PID_FILE" "$PROXY_PID_FILE"
-    sleep 1
+    if [ -n "$filtered" ]; then
+        sleep 1
+    fi
 }
 
 ports_in_use() {
@@ -137,7 +211,7 @@ ports_in_use() {
 }
 
 write_pid_file() {
-    local file=$1 pid=$2 start
+    local file=$1 pid=$2 kind=${3:-llama} start
     PID_START_TIME=""
     start=$(process_start_time "$pid")
     if [ -z "$start" ]; then
@@ -145,10 +219,89 @@ write_pid_file() {
         return 1
     fi
     PID_START_TIME="$start"
-    if ! printf '%s\n%s\n' "$pid" "$start" > "$file"; then
+    if ! printf '%s\n%s\n%s\n' "$pid" "$start" "$kind" > "$file"; then
         echo "ERROR: failed to write PID file: $file" >> "$LOG"
         return 1
     fi
+}
+
+pid_file_kind() {
+    local pid=$1 file kind
+    for file in "$LLAMA_PID_FILE" "$PROXY_PID_FILE"; do
+        [ -r "$file" ] || continue
+        if [ "$(head -1 "$file" 2>/dev/null || true)" = "$pid" ]; then
+            kind=$(sed -n '3p' "$file" 2>/dev/null || true)
+            printf '%s' "${kind:-llama}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+is_our_group_leader() {
+    local pid=$1 pgid
+    is_managed_pid "$pid" || return 1
+    [ "$(pid_file_kind "$pid" 2>/dev/null || true)" = "muse-inference" ] || return 1
+    pgid=$(ps -p "$pid" -o pgid= 2>/dev/null | tr -d ' ' || true)
+    [ "$pgid" = "$pid" ]
+}
+
+signal_process_group() {
+    local pid=$1 sig=$2
+    "$PYTHON3" - "$pid" "$sig" <<'PY'
+import os, signal, subprocess, sys
+pid = int(sys.argv[1])
+sig = getattr(signal, sys.argv[2])
+allowed = ("muse-inference", "muse_glimmer_batching_worker")
+try:
+    out = subprocess.check_output(["ps", "-axo", "pid=,pgid=,command="], text=True)
+except Exception:
+    sys.exit(1)
+members = []
+for line in out.splitlines():
+    parts = line.split(None, 2)
+    if len(parts) < 3:
+        continue
+    try:
+        mpid, mpgid = int(parts[0]), int(parts[1])
+    except ValueError:
+        continue
+    if mpgid == pid:
+        members.append((mpid, parts[2]))
+if not members:
+    sys.exit(0)
+for mpid, cmd in members:
+    if not any(a in cmd for a in allowed):
+        print(f"refusing to signal process group {pid}: unexpected member {mpid}: {cmd}", file=sys.stderr)
+        sys.exit(1)
+try:
+    os.killpg(pid, sig)
+except ProcessLookupError:
+    pass
+PY
+}
+
+process_group_alive() {
+    "$PYTHON3" - "$1" <<'PY'
+import subprocess, sys
+pid = int(sys.argv[1])
+allowed = ("muse-inference", "muse_glimmer_batching_worker")
+try:
+    out = subprocess.check_output(["ps", "-axo", "pid=,pgid=,command="], text=True)
+except Exception:
+    sys.exit(1)
+for line in out.splitlines():
+    parts = line.split(None, 2)
+    if len(parts) < 3:
+        continue
+    try:
+        mpgid = int(parts[1])
+    except ValueError:
+        continue
+    if mpgid == pid and any(a in parts[2] for a in allowed):
+        sys.exit(0)
+sys.exit(1)
+PY
 }
 
 same_process() {
@@ -184,29 +337,12 @@ stop_failed_upstream() {
     rm -f "$LLAMA_PID_FILE"
 }
 
-# Chat model: satost112/Qwen4-35B-A3B-ja-clean (Skillbridge, Apache-2.0) — an
-# unofficial Japanese derivative that retunes lm_head and the last six layers only.
-# The GGUF is en0002's quantization, and the resolve URL tracks `main`, so verify a
-# fresh download against this locally measured digest (a local check, not upstream
-# attestation):
-#   36078192256 bytes  044009b4ec8215215fbdedf0add576d79bc121a66c69990cc633357307e769ef
-#   mkdir -p "$MODEL_DIR_JA" && cd "$MODEL_DIR_JA"
-#   curl -L -O https://huggingface.co/en0002/Qwen4-35B-A3B-ja-clean-GGUF/resolve/main/Qwen4-35B-A3B-ja-clean_Q4_K_M.gguf
-#   shasum -a 256 Qwen4-35B-A3B-ja-clean_Q4_K_M.gguf
+# satost112/Qwen4-35B-A3B-ja-clean (en0002 Q4_K_M): 36078192256 bytes,
+# sha256 044009b4ec8215215fbdedf0add576d79bc121a66c69990cc633357307e769ef
+# (locally measured, not upstream attestation).
 MODEL_DIR_JA="$HOME/.cache/llama-server/models/Qwen4-ja-clean-Q4_K_M"
+MODEL_FILE_JA="$MODEL_DIR_JA/Qwen4-35B-A3B-ja-clean_Q4_K_M.gguf"
 
-# Chat model: netprojects/Muse-Glimmer-1.5-30B-GGUF — Meta's Muse Glimmer 1.5 30B
-# (Apache-2.0 + Meta Usage Policy) quantized with NetProjects' LayerFit recipe.
-# Text only: the repo's mmproj files are not downloaded or loaded. The file tracks
-# `main`, so verify a fresh download against the Hugging Face LFS digest:
-#   15686287648 bytes  d9d11f3e54d5b180ebe8a7e923fd04d6f0ebe18735cbed7f6c1bd1a49d874303
-#   mkdir -p "$MODEL_DIR_MUSE" && cd "$MODEL_DIR_MUSE"
-#   curl -L -O https://huggingface.co/netprojects/Muse-Glimmer-1.5-30B-GGUF/resolve/main/Muse-Glimmer-1.5-30B-LayerFit-Q4_K_XL.gguf
-#   shasum -a 256 Muse-Glimmer-1.5-30B-LayerFit-Q4_K_XL.gguf
-MODEL_DIR_MUSE="$HOME/.cache/llama-server/models/Muse-Glimmer-1.5-30B-LayerFit-Q4_K_XL"
-WARMUP_MARKER="/tmp/llama-server-warmup.${UID}"
-
-# Warmup: pre-compile Metal pipelines and fault model pages into memory
 # lsof has no timeout flag, so the caller's timer bounds it.
 # Status: 0 = pid on stdout, 1 = no listener, 2 = inconclusive.
 listener_pid() {
@@ -234,20 +370,30 @@ listener_pid() {
 }
 
 warmup_fail() {
-    local msg=$1
-    echo "$(date) warmup: $msg" >> "$LOG"
+    local alias=$1 pid=$2 reason=$3 msg=$4
+    echo "$(date) warmup: failed reason=$reason pid=${pid:-none} alias=${alias:-none}: $msg" >> "$LOG"
     kill_server
+    write_status failed "$alias" "$pid" "$reason" "$msg"
     return 1
 }
 
 warmup_server() {
-    local pid="" found="" lookup_rc=0
+    local alias=$1 pid=$2
+    local found="" lookup_rc=0
     local deadline=$((SECONDS + 300))
-    local remaining probe_cap lookup_cap warmed_pid=""
-    echo "$(date) warmup: waiting for server..." >> "$LOG"
+    local remaining probe_cap lookup_cap chat_cap warmup_extra=""
+    local body http_code curl_rc parse_rc parse_msg
+    case "$alias" in
+        glimmer_1_5) warmup_extra=',"chat_template_kwargs":{"reasoning_effort":"low"}' ;;
+    esac
+    echo "$(date) warmup: waiting for server (pid $pid, alias $alias)..." >> "$LOG"
     # A bound port is not readiness: llama.cpp listens before it can serve a
     # chat request and answers 503 until the model is loaded.
     while :; do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            warmup_fail "$alias" "$pid" startup-failed "server process exited before readiness"
+            return 1
+        fi
         remaining=$((deadline - SECONDS))
         if [ "$remaining" -lt 1 ]; then
             break
@@ -258,9 +404,6 @@ warmup_server() {
         fi
         lookup_rc=0
         found=$(listener_pid "$lookup_cap") || lookup_rc=$?
-        if [ "$lookup_rc" -eq 0 ]; then
-            pid="$found"
-        fi
         remaining=$((deadline - SECONDS))
         if [ "$remaining" -lt 1 ]; then
             break
@@ -269,7 +412,11 @@ warmup_server() {
         if [ "$remaining" -lt 2 ]; then
             probe_cap=1
         fi
-        if [ "$lookup_rc" -eq 0 ] && [ -n "$pid" ] && curl -fsS --max-time "$probe_cap" -o /dev/null "http://127.0.0.1:$PORT/health" 2>/dev/null; then
+        if [ "$lookup_rc" -eq 0 ] && [ -n "$found" ] && [ "$found" != "$pid" ]; then
+            warmup_fail "$alias" "$pid" startup-failed "port $PORT is held by pid $found, expected $pid"
+            return 1
+        fi
+        if [ "$lookup_rc" -eq 0 ] && [ "$found" = "$pid" ] && curl -fsS --max-time "$probe_cap" -o /dev/null "http://127.0.0.1:$PORT/health" 2>/dev/null; then
             break
         fi
         if [ $((deadline - SECONDS)) -lt 1 ]; then
@@ -279,110 +426,146 @@ warmup_server() {
     done
     remaining=$((deadline - SECONDS))
     if [ "$remaining" -lt 1 ]; then
-        warmup_fail "timeout waiting for server (budget spent)"
+        warmup_fail "$alias" "$pid" timeout "timed out waiting for server readiness"
         return 1
     fi
-    if [ -z "$pid" ]; then
-        warmup_fail "timeout waiting for server (no listener)"
+    if [ -z "$found" ] || [ "$found" != "$pid" ]; then
+        warmup_fail "$alias" "$pid" timeout "listener on port $PORT is not pid $pid"
         return 1
     fi
-    read -r warmed_pid < "$WARMUP_MARKER" 2>/dev/null || true
-    if [ "${warmed_pid:-}" = "$pid" ]; then
-        echo "$(date) warmup: already warmed (pid $pid)" >> "$LOG"
-        return 0
-    fi
-    if [ "$remaining" -lt 7 ]; then
-        echo "$(date) warmup: skipped, ${remaining}s left after readiness (pid $pid)" >> "$LOG"
-        return 0
+    if [ "$remaining" -lt 10 ]; then
+        warmup_fail "$alias" "$pid" timeout "not enough time left for warmup response (${remaining}s)"
+        return 1
     fi
     chat_cap=$((remaining - 5))
-    echo "$(date) warmup: sending request (pid $pid, cap ${chat_cap}s, ${remaining}s left)..." >> "$LOG"
-    if curl --fail -sS --max-time "$chat_cap" -H "Content-Type: application/json" \
-        -d '{"messages":[{"role":"system","content":"You are a helpful assistant."},{"role":"user","content":"Hello"}],"max_tokens":256,"temperature":0}' \
-        "http://127.0.0.1:$PORT/v1/chat/completions" >/dev/null 2>&1 3>&-; then
-        printf "%s\n" "$pid" > "$WARMUP_MARKER"
-        echo "$(date) warmup: done" >> "$LOG"
-        return 0
-    fi
-    remaining=$((deadline - SECONDS))
-    if [ "$remaining" -lt 1 ]; then
-        warmup_fail "could not confirm server health (budget spent, pid $pid)"
+    body=$(mktemp "${TMPDIR:-/tmp}/llama-warmup.XXXXXX")
+    echo "$(date) warmup: sending request (pid $pid, alias $alias, cap ${chat_cap}s, ${remaining}s left)..." >> "$LOG"
+    http_code=$(curl -sS --max-time "$chat_cap" -o "$body" -w '%{http_code}' \
+        -H "Content-Type: application/json" \
+        -d "{\"model\":\"$alias\",\"messages\":[{\"role\":\"system\",\"content\":\"You are a helpful assistant.\"},{\"role\":\"user\",\"content\":\"Hello\"}],\"max_tokens\":32,\"temperature\":0${warmup_extra}}" \
+        "http://127.0.0.1:$PORT/v1/chat/completions" 2>/dev/null 3>&-) && curl_rc=0 || curl_rc=$?
+    if [ "$curl_rc" -ne 0 ]; then
+        rm -f "$body"
+        if [ "$curl_rc" -eq 28 ]; then
+            warmup_fail "$alias" "$pid" timeout "warmup chat request timed out"
+        else
+            warmup_fail "$alias" "$pid" generation-failed "warmup curl failed with exit $curl_rc"
+        fi
         return 1
     fi
-    lookup_cap=2
-    if [ "$remaining" -lt 2 ]; then
-        lookup_cap=1
-    fi
-    lookup_rc=0
-    found=$(listener_pid "$lookup_cap") || lookup_rc=$?
-    if [ "$lookup_rc" -eq 2 ]; then
-        warmup_fail "could not confirm server health (lookup inconclusive, pid $pid)"
+    if [ "$http_code" != "200" ]; then
+        local detail
+        detail=$(head -c 300 "$body" 2>/dev/null | tr '\n' ' ' || true)
+        rm -f "$body"
+        warmup_fail "$alias" "$pid" generation-failed "HTTP $http_code from chat completion: $detail"
         return 1
     fi
-    if [ "$lookup_rc" -eq 1 ]; then
-        warmup_fail "no listener on port $PORT after warmup (pid $pid)"
+    parse_rc=0
+    parse_msg=$("$PYTHON3" - "$body" "$alias" <<'PY' 2>&1
+import json, sys
+path, alias = sys.argv[1:3]
+try:
+    with open(path) as f:
+        obj = json.load(f)
+except Exception as e:
+    print(f"invalid JSON response: {e}")
+    sys.exit(3)
+model = obj.get("model")
+if model != alias:
+    print(f"response model {model!r} does not match {alias!r}")
+    sys.exit(2)
+if obj.get("error"):
+    print(f"response error: {obj.get('error')}")
+    sys.exit(3)
+choices = obj.get("choices") or []
+if not choices:
+    print("response has no choices")
+    sys.exit(3)
+msg = (choices[0] or {}).get("message") or {}
+if not (msg.get("content") or msg.get("reasoning_content") or msg.get("reasoning") or msg.get("tool_calls")):
+    print(f"response generated no content/reasoning/tool_calls (finish_reason={(choices[0] or {}).get('finish_reason')!r})")
+    sys.exit(3)
+PY
+    ) || parse_rc=$?
+    rm -f "$body"
+    if [ "$parse_rc" -eq 2 ]; then
+        warmup_fail "$alias" "$pid" wrong-model "$parse_msg"
         return 1
     fi
-    if [ "$found" != "$pid" ]; then
-        warmup_fail "port $PORT is now held by pid ${found:-none}, not $pid"
+    if [ "$parse_rc" -ne 0 ]; then
+        warmup_fail "$alias" "$pid" generation-failed "$parse_msg"
         return 1
     fi
-    remaining=$((deadline - SECONDS))
-    if [ "$remaining" -lt 1 ]; then
-        warmup_fail "could not confirm server health (budget spent after lookup, pid $pid)"
+    if ! kill -0 "$pid" 2>/dev/null; then
+        warmup_fail "$alias" "$pid" startup-failed "server exited after warmup response"
         return 1
     fi
-    probe_cap=2
-    if [ "$remaining" -lt 2 ]; then
-        probe_cap=1
+    write_status ready "$alias" "$pid" "" ""
+    echo "$(date) warmup: done (pid $pid, alias $alias)" >> "$LOG"
+    return 0
+}
+
+require_file() {
+    local label=$1 file=$2
+    if [ ! -f "$file" ]; then
+        echo "ERROR: $label not found: $file" | tee -a "$LOG" >&2
+        return 1
     fi
-    if curl -fsS --max-time "$probe_cap" -o /dev/null "http://127.0.0.1:$PORT/health" 2>/dev/null; then
-        echo "$(date) warmup: request failed, server still healthy (pid $pid)" >> "$LOG"
-        return 0
+}
+
+launch_server() {
+    local mode=$1 source=$2 alias=$3 cache_ram=$4
+    shift 4
+    local -a common_args=(
+        -ngl 99 --flash-attn on
+        -b "$BATCH" -ub "$UBATCH"
+        --cache-type-k q4_0 --cache-type-v q4_0
+        --parallel 1
+        --cache-reuse 0 --cache-ram "$cache_ram"
+        --slot-save-path "$HOME/.cache/llama-server-slots"
+        --jinja
+        --no-ui
+        --host 127.0.0.1 --port "$PORT"
+    )
+    mkdir -p "$(dirname "$LOG")"
+    rotate_log
+    nohup "$LLAMA_BIN" \
+        "$mode" "$source" \
+        --alias "$alias" \
+        "$@" \
+        "${common_args[@]}" \
+        >> "$LOG" 2>&1 3>&- &
+    local llama_pid=$!
+    if ! write_pid_file "$LLAMA_PID_FILE" "$llama_pid"; then
+        stop_failed_upstream "$llama_pid" "${PID_START_TIME:-}"
+        write_status failed "$alias" "" startup-failed "failed to record server PID"
+        return 1
     fi
-    warmup_fail "server unhealthy after warmup request (pid $pid)"
-    return 1
+    write_status starting "$alias" "$llama_pid" "" ""
+    SERVER_PID=$llama_pid
 }
 
 start_model() {
     local hf_repo=$1
     local alias=$2
-    shift 2
-    mkdir -p "$(dirname "$LOG")"
+    local cache_ram=$3
+    shift 3
     kill_server
-    sleep 1
     if ports_in_use; then
         echo "ERROR: port $PORT is still in use" >> "$LOG"
+        write_status failed "$alias" "" startup-failed "port $PORT is still in use"
         return 1
     fi
-    rotate_log
-    nohup "$LLAMA_BIN" \
-        -hf "$hf_repo" \
-        --alias "$alias" \
-        "$@" \
-        -ngl 99 --flash-attn on \
-        -b "$BATCH" -ub "$UBATCH" \
-        --cache-type-k q4_0 --cache-type-v q4_0 \
-        --cache-reuse 0 --cache-ram 0 \
-        --slot-save-path "$HOME/.cache/llama-server-slots" \
-        --jinja \
-        --no-ui \
-        --host 127.0.0.1 --port "$PORT" \
-        >> "$LOG" 2>&1 3>&- &
-    local llama_pid=$!
-    if ! write_pid_file "$LLAMA_PID_FILE" "$llama_pid"; then
-        stop_failed_upstream "$llama_pid" "${PID_START_TIME:-}"
-        return 1
-    fi
+    launch_server -hf "$hf_repo" "$alias" "$cache_ram" "$@"
 }
 
 start_model_local() {
     local model_file=$1
     local alias=$2
-    shift 2
-    if [ ! -f "$model_file" ]; then
-        echo "ERROR: model file not found: $model_file" >> "$LOG"
-        exit 1
+    local cache_ram=$3
+    shift 3
+    if ! require_file "model file" "$model_file"; then
+        return 1
     fi
     # llama.cpp opens a split GGUF shard by shard, but only after the running
     # server was stopped, so check the set before kill_server.
@@ -393,39 +576,103 @@ start_model_local() {
             local i shard
             for ((i = 1; i <= 10#$shard_total; i++)); do
                 shard=$(printf '%s-%05d-of-%s.gguf' "${model_file%-00001-of-*}" "$i" "$shard_total")
-                if [ ! -f "$shard" ]; then
-                    echo "ERROR: missing model shard: $shard" | tee -a "$LOG" >&2
-                    exit 1
+                if ! require_file "model shard" "$shard"; then
+                    return 1
                 fi
             done
             ;;
     esac
-    mkdir -p "$(dirname "$LOG")"
     kill_server
-    sleep 1
     if ports_in_use; then
         echo "ERROR: port $PORT is still in use" >> "$LOG"
+        write_status failed "$alias" "" startup-failed "port $PORT is still in use"
         return 1
     fi
+    launch_server -m "$model_file" "$alias" "$cache_ram" "$@"
+}
+
+require_muse_inference() {
+    if [ ! -x "$MUSE_INFERENCE_BIN" ]; then
+        local hint="$HOME/.config/llama-server/setup-muse-inference.sh"
+        echo "ERROR: muse-inference is not installed: $MUSE_INFERENCE_BIN" | tee -a "$LOG" >&2
+        echo "ERROR: run $hint first" | tee -a "$LOG" >&2
+        return 1
+    fi
+    if ! require_file "muse-inference model" "$MUSE_INFERENCE_MODEL_FILE"; then
+        local hint="$HOME/.config/llama-server/setup-muse-inference.sh"
+        echo "ERROR: run $hint to download the model" | tee -a "$LOG" >&2
+        return 1
+    fi
+    if [ ! -f "$MUSE_INFERENCE_VERIFIED_FILE" ]; then
+        local hint="$HOME/.config/llama-server/setup-muse-inference.sh"
+        echo "ERROR: muse-inference model is not verified; run $hint" | tee -a "$LOG" >&2
+        return 1
+    fi
+    local actual_size
+    actual_size=$(/usr/bin/stat -L -f%z "$MUSE_INFERENCE_MODEL_FILE" 2>/dev/null || echo 0)
+    if [ "$actual_size" != "$MUSE_INFERENCE_MODEL_SIZE" ]; then
+        local hint="$HOME/.config/llama-server/setup-muse-inference.sh"
+        echo "ERROR: muse-inference model size mismatch ($actual_size); run $hint" | tee -a "$LOG" >&2
+        return 1
+    fi
+}
+
+launch_muse_inference() {
+    local alias=$1
+    shift 1
+    mkdir -p "$(dirname "$LOG")" "$MUSE_INFERENCE_HOME/home/.cache" "$MUSE_INFERENCE_HOME/home/.local/share"
     rotate_log
-    nohup "$LLAMA_BIN" \
-        -m "$model_file" \
-        --alias "$alias" \
+    nohup env \
+        HOME="$MUSE_INFERENCE_HOME/home" \
+        XDG_CACHE_HOME="$MUSE_INFERENCE_HOME/home/.cache" \
+        XDG_DATA_HOME="$MUSE_INFERENCE_HOME/home/.local/share" \
+        HF_HOME="$MUSE_INFERENCE_HOME/hf-cache" \
+        HF_HUB_CACHE="$MUSE_INFERENCE_HOME/hf-cache/hub" \
+        HF_HUB_OFFLINE=1 \
+        HF_HUB_DISABLE_TELEMETRY=1 \
+        PYTHONNOUSERSITE=1 \
+        PYTHONUNBUFFERED=1 \
+        "$PYTHON3" -c '
+import os, sys
+try:
+    os.setsid()
+except OSError as exc:
+    print(f"muse-inference: setsid failed: {exc}", file=sys.stderr)
+    sys.exit(1)
+os.execv(sys.argv[1], sys.argv[1:])
+' "$MUSE_INFERENCE_BIN" serve \
+        --host 127.0.0.1 \
+        --port "$PORT" \
+        --concurrency 1 \
+        --context 65536 \
+        --prefix-cache-entries 2 \
+        --prefix-checkpoint-prompt-end initial \
+        --kv-storage q4_gs32_zpf16 \
+        --dflash \
+        --dflash-n-draft 15 \
         "$@" \
-        -ngl 99 --flash-attn on \
-        -b "$BATCH" -ub "$UBATCH" \
-        --cache-type-k q4_0 --cache-type-v q4_0 \
-        --cache-reuse 0 --cache-ram 0 \
-        --slot-save-path "$HOME/.cache/llama-server-slots" \
-        --jinja \
-        --no-ui \
-        --host 127.0.0.1 --port "$PORT" \
         >> "$LOG" 2>&1 3>&- &
-    local llama_pid=$!
-    if ! write_pid_file "$LLAMA_PID_FILE" "$llama_pid"; then
-        stop_failed_upstream "$llama_pid" "${PID_START_TIME:-}"
+    local muse_pid=$!
+    if ! write_pid_file "$LLAMA_PID_FILE" "$muse_pid" "muse-inference"; then
+        stop_failed_upstream "$muse_pid" "${PID_START_TIME:-}"
+        write_status failed "$alias" "" startup-failed "failed to record server PID"
         return 1
     fi
+    write_status starting "$alias" "$muse_pid" "" ""
+    SERVER_PID=$muse_pid
+}
+
+start_muse_inference() {
+    local alias=$1
+    shift 1
+    require_muse_inference || return 1
+    kill_server
+    if ports_in_use; then
+        echo "ERROR: port $PORT is still in use" >> "$LOG"
+        write_status failed "$alias" "" startup-failed "port $PORT is still in use"
+        return 1
+    fi
+    launch_muse_inference "$alias" "$@"
 }
 
 first_param=${1:-}
@@ -435,15 +682,15 @@ case "${first_param:-qwen4}" in
         # The 20B per-layer token table would otherwise take a Metal buffer.
         UBATCH=512
         start_model_local \
-            "$MODEL_DIR_JA/Qwen4-35B-A3B-ja-clean_Q4_K_M.gguf" \
+            "$MODEL_FILE_JA" \
             "qwen4-35b-a3b-ja-clean" \
+            4096 \
             -c 131072 \
             -ot 'per_layer_token_embd\.weight=CPU' \
-            --parallel 1 \
             --temp 0.7 --top-p 0.8 --top-k 20 --presence-penalty 1.5 \
             --chat-template-kwargs '{"enable_thinking":false}' \
             --no-mmproj
-        warmup_server
+        warmup_server "qwen4-35b-a3b-ja-clean" "$SERVER_PID"
         ;;
     gemma4)
         # --hf-file: the repo's single model file has no :quant tag.
@@ -451,29 +698,21 @@ case "${first_param:-qwen4}" in
         start_model \
             "google/gemma-4-26B-A4B-it-qat-q4_0-gguf" \
             "gemma4-26b-a4b-it-qat-q4_0" \
+            0 \
             --hf-file gemma-4-26B_q4_0-it.gguf \
             -c 262144 \
             -lm mmap+mlock \
-            --parallel 1 \
             --temp 1.0 --top-p 0.95 --top-k 64 \
             --reasoning off
-        warmup_server
+        warmup_server "gemma4-26b-a4b-it-qat-q4_0" "$SERVER_PID"
         ;;
     muse | muse-glimmer)
-        # Low effort cuts reasoning tokens sharply for this model's xhigh default;
-        # raise it if a complex coding task needs more thought.
-        start_model_local \
-            "$MODEL_DIR_MUSE/Muse-Glimmer-1.5-30B-LayerFit-Q4_K_XL.gguf" \
-            "muse-glimmer-1.5-30b-layerfit-q4_k_xl" \
-            -c 1048576 \
-            --parallel 1 \
-            --temp 1.0 --top-p 0.95 --top-k 64 \
-            --reasoning-effort low \
-            --no-mmproj
-        warmup_server
+        start_muse_inference "glimmer_1_5"
+        warmup_server "glimmer_1_5" "$SERVER_PID"
         ;;
     stopped)
         kill_server
+        write_status stopped "" "" "user-stop" ""
         ;;
     *)
         echo "ERROR: Unknown model: $first_param" >> "$LOG"

@@ -1,4 +1,8 @@
-{ userName, serialNumber, ... }:
+{
+  userName,
+  serialNumber,
+  ...
+}:
 {
   imports = [
     ../../modules/darwin/distrust-emudhra.nix
@@ -9,13 +13,9 @@
     ../../modules/darwin/swiftbar.nix
   ];
 
-  # Restore the device name on activation instead of keeping the numbered name
-  # macOS derives on its own (observed as "<serial> (<n>)"). The name is the
-  # hardware serial number, which the deploy wrapper reads with ioreg.
-  #
-  # macOS appends " (N)" to ComputerName when it believes the name is taken on
-  # the network; "wake for network access" (sleep/wake + proxied address) is
-  # the most commonly reported trigger, so it is disabled here as well.
+  # The device name is the hardware serial number read by the deploy wrapper
+  # from ioreg. macOS appends " (N)" when it believes the name is taken on the
+  # network, so rewrite it on every activation.
   # https://apple.stackexchange.com/q/153080 https://apple.stackexchange.com/q/125411
   networking = {
     computerName = serialNumber;
@@ -34,6 +34,13 @@
       if [ -e /run/current-system/sw/bin/sleepctl ]; then
         /usr/bin/pmset -a disablesleep 0
       fi
+
+      if /usr/bin/pmset -c sleep 0; then
+        echo "performance: AC power sleep disabled"
+      else
+        echo "performance: failed to disable AC power sleep" >&2
+        exit 1
+      fi
     '';
 
     defaults = {
@@ -51,6 +58,18 @@
       };
 
       SoftwareUpdate.AutomaticallyInstallMacOSUpdates = false;
+
+      CustomSystemPreferences = {
+        "/Library/Preferences/com.apple.TimeMachine".AutoBackup = false;
+        "/System/Volumes/Data/.Spotlight-V100/VolumeConfiguration".Exclusions = [
+          "/Users/${userName}/ghq"
+        ];
+      };
+
+      universalaccess = {
+        reduceTransparency = true;
+        reduceMotion = true;
+      };
 
       dock = {
         appswitcher-all-displays = true;
@@ -73,7 +92,7 @@
 
       menuExtraClock = {
         Show24Hour = true;
-        ShowDate = 0; # Show the date
+        ShowDate = 0;
         ShowSeconds = true;
       };
 
