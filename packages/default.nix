@@ -1,6 +1,7 @@
 { pkgs }:
 
 rec {
+  antigravity-cli-bin = pkgs.callPackage ./antigravity-cli-bin { };
   chrome-devtools-mcp = pkgs.callPackage ./chrome-devtools-mcp { };
   claude-code-bin = pkgs.callPackage ./claude-code-bin { };
   claude-code-sandboxed = pkgs.callPackage ./claude-code-sandboxed {

@@ -14,7 +14,7 @@ buildNpmPackage {
 
   # Regenerate when package-lock.json changes; Renovate does not:
   #   prefetch-npm-deps config/pi/extensions/usage-otel/package-lock.json
-  npmDepsHash = "sha256-1OEajOyD2SEAscCWx6W+ztlKxw/shzCAcmSsjp9JJ/4=";
+  npmDepsHash = "sha256-d5Viuis1O/3hztGcZb5nW86nMahpTnxTD++ubPywm04=";
   npmFlags = [ "--omit=dev" ];
   dontNpmBuild = true;
 
