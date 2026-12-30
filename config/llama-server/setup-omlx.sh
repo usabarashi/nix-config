@@ -164,34 +164,57 @@ if [ "$installed_version" != "$OMLX_VERSION" ]; then
 fi
 
 verify_sha256sums() {
+    local prune=0
+    if [ "${1:-}" = "--prune" ]; then
+        prune=1
+        shift
+    fi
     local dir=$1
     shift
-    "$PYTHON313" - "$dir" "$@" <<'PY'
+    "$PYTHON313" - "$prune" "$dir" "$@" <<'PY'
 import hashlib, pathlib, sys
 
-root = pathlib.Path(sys.argv[1])
-required = sys.argv[2:]
+prune = sys.argv[1] == "1"
+root = pathlib.Path(sys.argv[2])
+required = sys.argv[3:]
 sums_file = root / "SHA256SUMS"
 if not sums_file.is_file():
     print(f"missing {sums_file}", file=sys.stderr)
     sys.exit(1)
 
+def remove_file(path: pathlib.Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as e:
+        print(f"failed to remove {path}: {e}", file=sys.stderr)
+
+try:
+    raw_text = sums_file.read_text(encoding="utf-8")
+except (OSError, UnicodeDecodeError) as e:
+    print(f"unreadable {sums_file}: {e}", file=sys.stderr)
+    if prune:
+        remove_file(sums_file)
+    sys.exit(1)
+
 entries = {}
-for raw in sums_file.read_text(encoding="utf-8").splitlines():
+for raw in raw_text.splitlines():
     line = raw.strip()
     if not line:
         continue
     parts = line.split(None, 1)
     if len(parts) != 2:
         print(f"invalid SHA256SUMS line: {raw}", file=sys.stderr)
+        if prune:
+            remove_file(sums_file)
         sys.exit(1)
     digest, rel = parts[0].lower(), parts[1].lstrip("*")
     entries[rel] = digest
 
+failed = False
 for req in required:
     if not (root / req).is_file():
         print(f"missing required file: {root / req}", file=sys.stderr)
-        sys.exit(1)
+        failed = True
 
 def sha256_file(path: pathlib.Path) -> str:
     h = hashlib.sha256()
@@ -207,25 +230,43 @@ for rel, expected in entries.items():
     target = root / rel
     if not target.is_file():
         print(f"missing file listed in SHA256SUMS: {target}", file=sys.stderr)
-        sys.exit(1)
+        failed = True
+        continue
     actual = sha256_file(target)
     if actual != expected:
         print(f"SHA256 mismatch for {target}: got {actual}, expected {expected}", file=sys.stderr)
-        sys.exit(1)
+        if prune:
+            remove_file(target)
+        failed = True
+
+if failed:
+    sys.exit(1)
 PY
 }
 
 verify_pinned_sha256() {
+    local prune=0
+    if [ "${1:-}" = "--prune" ]; then
+        prune=1
+        shift
+    fi
     local dir=$1
     shift
-    "$PYTHON313" - "$dir" "$@" <<'PY'
+    "$PYTHON313" - "$prune" "$dir" "$@" <<'PY'
 import hashlib, pathlib, sys
 
-root = pathlib.Path(sys.argv[1])
-pairs = sys.argv[2:]
+prune = sys.argv[1] == "1"
+root = pathlib.Path(sys.argv[2])
+pairs = sys.argv[3:]
 if not pairs:
     print("no pinned SHA256 entries provided", file=sys.stderr)
     sys.exit(1)
+
+def remove_file(path: pathlib.Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as e:
+        print(f"failed to remove {path}: {e}", file=sys.stderr)
 
 def sha256_file(path: pathlib.Path) -> str:
     h = hashlib.sha256()
@@ -234,17 +275,24 @@ def sha256_file(path: pathlib.Path) -> str:
             h.update(chunk)
     return h.hexdigest()
 
+failed = False
 for item in pairs:
     expected, rel = item.split(":", 1)
     expected = expected.lower()
     target = root / rel
     if not target.is_file():
         print(f"missing required file: {target}", file=sys.stderr)
-        sys.exit(1)
+        failed = True
+        continue
     actual = sha256_file(target)
     if actual != expected:
         print(f"SHA256 mismatch for {target}: got {actual}, expected {expected}", file=sys.stderr)
-        sys.exit(1)
+        if prune:
+            remove_file(target)
+        failed = True
+
+if failed:
+    sys.exit(1)
 PY
 }
 
@@ -303,38 +351,48 @@ setup_glimmer() {
         "model.safetensors"
     )
 
-    if ! verify_sha256sums "$TARGET_DIR" "${target_required[@]}" >/dev/null 2>&1; then
+    local target_pins=(
+        "$TARGET_CONFIG_SHA256:config.json"
+    )
+    local draft_pins=(
+        "$DRAFT_MODEL_SHA256:model.safetensors"
+    )
+
+    local target_ok=1
+    if ! verify_sha256sums --prune "$TARGET_DIR" "${target_required[@]}" >/dev/null 2>&1; then
+        target_ok=0
+    fi
+    if ! verify_pinned_sha256 --prune "$TARGET_DIR" "${target_pins[@]}" >/dev/null 2>&1; then
+        rm -f "$TARGET_DIR/SHA256SUMS"
+        target_ok=0
+    fi
+    if [ "$target_ok" -eq 0 ]; then
         echo "Downloading $TARGET_REPO@$TARGET_REV -> $TARGET_DIR"
         download_repo "$TARGET_REPO" "$TARGET_REV" "$TARGET_DIR" "$GLIMMER_VERIFIED"
     fi
-    if ! verify_sha256sums "$TARGET_DIR" "${target_required[@]}"; then
+    if ! verify_sha256sums "$TARGET_DIR" "${target_required[@]}" || \
+       ! verify_pinned_sha256 "$TARGET_DIR" "${target_pins[@]}"; then
         rm -f "$GLIMMER_VERIFIED"
         echo "ERROR: target model verification failed in $TARGET_DIR" >&2
         exit 1
     fi
 
-    if ! verify_sha256sums "$DRAFT_DIR" "${draft_required[@]}" >/dev/null 2>&1; then
+    local draft_ok=1
+    if ! verify_sha256sums --prune "$DRAFT_DIR" "${draft_required[@]}" >/dev/null 2>&1; then
+        draft_ok=0
+    fi
+    if ! verify_pinned_sha256 --prune "$DRAFT_DIR" "${draft_pins[@]}" >/dev/null 2>&1; then
+        rm -f "$DRAFT_DIR/SHA256SUMS"
+        draft_ok=0
+    fi
+    if [ "$draft_ok" -eq 0 ]; then
         echo "Downloading $DRAFT_REPO@$DRAFT_REV -> $DRAFT_DIR"
         download_repo "$DRAFT_REPO" "$DRAFT_REV" "$DRAFT_DIR" "$GLIMMER_VERIFIED"
     fi
-    if ! verify_sha256sums "$DRAFT_DIR" "${draft_required[@]}"; then
+    if ! verify_sha256sums "$DRAFT_DIR" "${draft_required[@]}" || \
+       ! verify_pinned_sha256 "$DRAFT_DIR" "${draft_pins[@]}"; then
         rm -f "$GLIMMER_VERIFIED"
         echo "ERROR: draft model verification failed in $DRAFT_DIR" >&2
-        exit 1
-    fi
-
-    local actual_target_cfg_sha actual_draft_model_sha
-    actual_target_cfg_sha=$(/usr/bin/shasum -a 256 "$TARGET_DIR/config.json" | awk '{print $1}')
-    if [ "$actual_target_cfg_sha" != "$TARGET_CONFIG_SHA256" ]; then
-        rm -f "$GLIMMER_VERIFIED"
-        echo "ERROR: target config.json SHA256 mismatch: got $actual_target_cfg_sha, expected $TARGET_CONFIG_SHA256" >&2
-        exit 1
-    fi
-
-    actual_draft_model_sha=$(/usr/bin/shasum -a 256 "$DRAFT_DIR/model.safetensors" | awk '{print $1}')
-    if [ "$actual_draft_model_sha" != "$DRAFT_MODEL_SHA256" ]; then
-        rm -f "$GLIMMER_VERIFIED"
-        echo "ERROR: draft model.safetensors SHA256 mismatch: got $actual_draft_model_sha, expected $DRAFT_MODEL_SHA256" >&2
         exit 1
     fi
 
@@ -369,7 +427,7 @@ setup_qwen4() {
         "44c9f9d63173599aee0dc6cde6e71a9063450079a50f1046540afb52ec2b6ba7:peft/adapter_model.safetensors"
     )
 
-    if ! verify_pinned_sha256 "$QWEN4_DIR" "${qwen4_pins[@]}" >/dev/null 2>&1; then
+    if ! verify_pinned_sha256 --prune "$QWEN4_DIR" "${qwen4_pins[@]}" >/dev/null 2>&1; then
         echo "Downloading $QWEN4_REPO@$QWEN4_REV -> $QWEN4_DIR"
         download_repo "$QWEN4_REPO" "$QWEN4_REV" "$QWEN4_DIR" "$QWEN4_VERIFIED"
     fi
@@ -379,7 +437,7 @@ setup_qwen4() {
         exit 1
     fi
 
-    if ! verify_pinned_sha256 "$QWEN4_LORA_DIR" "${lora_pins[@]}" >/dev/null 2>&1; then
+    if ! verify_pinned_sha256 --prune "$QWEN4_LORA_DIR" "${lora_pins[@]}" >/dev/null 2>&1; then
         echo "Downloading $QWEN4_LORA_REPO@$QWEN4_LORA_REV -> $QWEN4_LORA_DIR"
         download_repo "$QWEN4_LORA_REPO" "$QWEN4_LORA_REV" "$QWEN4_LORA_DIR" "$QWEN4_VERIFIED" "peft/*" "README.md"
     fi
@@ -416,7 +474,7 @@ setup_gemma4() {
         "ab54b0e481714d358d800ad10366f585841e678f982be3274ea6660e9bedd3eb:model.safetensors.index.json"
     )
 
-    if ! verify_pinned_sha256 "$GEMMA4_DIR" "${gemma4_pins[@]}" >/dev/null 2>&1; then
+    if ! verify_pinned_sha256 --prune "$GEMMA4_DIR" "${gemma4_pins[@]}" >/dev/null 2>&1; then
         echo "Downloading $GEMMA4_REPO@$GEMMA4_REV -> $GEMMA4_DIR"
         download_repo "$GEMMA4_REPO" "$GEMMA4_REV" "$GEMMA4_DIR" "$GEMMA4_VERIFIED"
     fi
@@ -426,7 +484,7 @@ setup_gemma4() {
         exit 1
     fi
 
-    if ! verify_pinned_sha256 "$GEMMA4_DRAFT_DIR" "${draft_pins[@]}" >/dev/null 2>&1; then
+    if ! verify_pinned_sha256 --prune "$GEMMA4_DRAFT_DIR" "${draft_pins[@]}" >/dev/null 2>&1; then
         echo "Downloading $GEMMA4_DRAFT_REPO@$GEMMA4_DRAFT_REV -> $GEMMA4_DRAFT_DIR"
         download_repo "$GEMMA4_DRAFT_REPO" "$GEMMA4_DRAFT_REV" "$GEMMA4_DRAFT_DIR" "$GEMMA4_VERIFIED"
     fi
