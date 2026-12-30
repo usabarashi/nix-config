@@ -30,12 +30,13 @@ let
       pkgs.replaceVars ../../config/llama-server/switch-to.sh {
         llamaServer = "${llamaCpp}/bin/llama-server";
         python3 = "${pkgs.python3}/bin/python3";
+        omlxLauncher = "${../../config/llama-server/omlx-serve-m2.py}";
       }
     } "$out"
     chmod +x "$out"
   '';
 
-  setupMuseInference = pkgs.replaceVars ../../config/llama-server/setup-muse-inference.sh {
+  setupOmlx = pkgs.replaceVars ../../config/llama-server/setup-omlx.sh {
     uv = "${pkgs.uv}/bin/uv";
     python313 = "${pkgs.python313}/bin/python3.13";
   };
@@ -62,7 +63,7 @@ in
           "${homeDirectory}/.cache/llama-server"
           "${homeDirectory}/.cache/llama-server/models"
           "${homeDirectory}/.cache/llama-server-slots"
-          "${homeDirectory}/.local/share/muse-inference"
+          "${homeDirectory}/.local/share/omlx"
         ])
         ++ (map (d: "run mkdir -p '${d}'") swiftbarDirectories)
       )
@@ -73,9 +74,12 @@ in
         source = switchTo;
         executable = true;
       };
-      ".config/llama-server/setup-muse-inference.sh" = {
-        source = setupMuseInference;
+      ".config/llama-server/setup-omlx.sh" = {
+        source = setupOmlx;
         executable = true;
+      };
+      ".config/llama-server/omlx-serve-m2.py" = {
+        source = ../../config/llama-server/omlx-serve-m2.py;
       };
       "Library/Application Support/SwiftBar/Plugins/llama-server.5s.sh" = {
         source = plugin;

@@ -5,7 +5,7 @@
       "value": {
         "model": {
           "provider": { "thing": "pi.providers.compatible:local" },
-          "model": "qwen4-35b-a3b-ja-clean",
+          "model": "glimmer_1_5",
           "thinking": "medium"
         }
       }

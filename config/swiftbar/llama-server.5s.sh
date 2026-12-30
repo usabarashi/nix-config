@@ -5,6 +5,7 @@ SWITCH_TO="@switchTo@"
 PYTHON3="@python3@"
 PORT=18080
 STATUS_FILE="$HOME/.cache/llama-server/status.json"
+PID_FILE="$HOME/.cache/llama-server/llama-server.pid"
 
 get_pid() {
     lsof -tiTCP:$PORT -sTCP:LISTEN 2>/dev/null | head -1 || true
@@ -19,13 +20,38 @@ is_running() {
     [ "${HEALTH_CODE:-}" = "200" ]
 }
 
+# Verify the PID recorded by switch-to.sh using its UTC start time so this
+# still recognizes oMLX after setproctitle("omlx-server").
+managed_pid() {
+    local pid expected actual
+    [ -r "$PID_FILE" ] || return 1
+    pid=$(head -1 "$PID_FILE" 2>/dev/null || true)
+    case "$pid" in
+        '' | 0* | *[!0-9]*) return 1 ;;
+    esac
+    kill -0 "$pid" 2>/dev/null || return 1
+    expected=$(sed -n '2p' "$PID_FILE" 2>/dev/null || true)
+    [ -n "$expected" ] || return 1
+    actual=$(LC_ALL=C TZ=UTC ps -p "$pid" -o lstart= 2>/dev/null | sed 's/^ *//' || true)
+    [ "$actual" = "$expected" ] || return 1
+    printf '%s' "$pid"
+}
+
+is_busy_ready() {
+    [ "${HEALTH_CODE:-}" != "200" ] &&
+        [ "$STATUS_STATE" = "ready" ] &&
+        [ -n "${MANAGED_PID:-}" ] &&
+        [ "$MANAGED_PID" = "$STATUS_PID" ]
+}
+
 # Match on our own --port so an unrelated server on another port cannot make
 # this report a transition for a different instance. The launcher always passes
 # `--port $PORT` as a separate argument (see switch-to.sh).
 is_transitioning() {
     [ "${HEALTH_CODE:-}" != "200" ] &&
-        { pgrep -qf "(^|/)[l]lama-server[[:space:]]+(.*[[:space:]])?--port[[:space:]]+${PORT}([[:space:]]|$)" >/dev/null 2>&1 ||
-          pgrep -qf "(^|/)[m]use-inference[[:space:]].*--port[[:space:]]+${PORT}([[:space:]]|$)" >/dev/null 2>&1; }
+        { [ -n "${MANAGED_PID:-}" ] ||
+          pgrep -qf "(^|/)[l]lama-server[[:space:]]+(.*[[:space:]])?--port[[:space:]]+${PORT}([[:space:]]|$)" >/dev/null 2>&1 ||
+          pgrep -qf "omlx-serve-m2\.py[[:space:]].*--port[[:space:]]+${PORT}([[:space:]]|$)" >/dev/null 2>&1; }
 }
 
 get_cpu() {
@@ -97,9 +123,9 @@ up() { printf '%s' "$1" | tr '[:lower:]' '[:upper:]'; }
 model_display() {
     local alias=$1
     case "$alias" in
-        glimmer_1_5)           DISPLAY="MUSE GLIMMER 1.5 30B" ; MEM="Meta INT4 PTE + DFlash" ;;
-        *gemma4*)              DISPLAY="GEMMA4 26B A4B" ; MEM="13.4 GiB GGUF +1.1 mmproj" ;;
-        *qwen4*-ja-clean*)     DISPLAY="QWEN4 35B JA" ; MEM="33.6 GiB GGUF" ;;
+        glimmer_1_5)           DISPLAY="MUSE GLIMMER 1.5 30B" ; MEM="oMLX QAD-INT4 + DFlash2" ;;
+        gemma4_26b_a4b | *gemma4*) DISPLAY="GEMMA4 26B A4B" ; MEM="oMLX QAT-4bit + VLM MTP" ;;
+        qwen4_35b_a3b | *qwen4*) DISPLAY="QWEN4 35B JA" ; MEM="oMLX oQ4e + LoRA + MTP" ;;
         *)                     DISPLAY=$(echo "$alias" | grep -oE '^[[:alpha:]]+' | tr '[:lower:]' '[:upper:]' || true)
                                DISPLAY=${DISPLAY:-MODEL} ; MEM="?" ;;
     esac
@@ -120,13 +146,20 @@ error_display() {
 HEALTH_CODE=$(probe_health)
 PID=$(get_pid)
 read_status
+MANAGED_PID=$(managed_pid || true)
 
-if is_running; then
-    ALIAS=$(get_model_alias)
-    if [ -z "$ALIAS" ] && [ "$STATUS_STATE" = "ready" ] && [ -n "$STATUS_ALIAS" ] && [ -n "$PID" ] && [ "$PID" = "$STATUS_PID" ]; then
+if is_running || is_busy_ready; then
+    BUSY_LINE=""
+    if is_running; then
+        ALIAS=$(get_model_alias)
+        if [ -z "$ALIAS" ] && [ "$STATUS_STATE" = "ready" ] && [ -n "$STATUS_ALIAS" ] && [ -n "$PID" ] && [ "$PID" = "$STATUS_PID" ]; then
+            ALIAS="$STATUS_ALIAS"
+        fi
+    else
         ALIAS="$STATUS_ALIAS"
+        BUSY_LINE="Status: Busy | size=12"
     fi
-    CPU=$(get_cpu "$PID")
+    CPU=$(get_cpu "${PID:-$MANAGED_PID}")
     if [ "$STATUS_STATE" = "failed" ] && [ -n "$PID" ] && [ "$STATUS_PID" = "$PID" ]; then
         error_display
         echo " | sfimage=exclamationmark.triangle"
@@ -135,7 +168,7 @@ if is_running; then
         echo "Reason: ${STATUS_REASON:-unknown} | size=12"
         echo "Port: ${PORT} | size=12"
         echo "---"
-        echo "Start Qwen4 35B JA (ja-clean) | bash=$SWITCH_TO param1=qwen4 terminal=false refresh=5s"
+        echo "Start Qwen4 35B A3B | bash=$SWITCH_TO param1=qwen4 terminal=false refresh=5s"
         echo "Start Gemma4 26B A4B | bash=$SWITCH_TO param1=gemma4 terminal=false refresh=5s"
         echo "Start Muse Glimmer 1.5 30B | bash=$SWITCH_TO param1=muse terminal=false refresh=5s"
         echo "Stop | bash=$SWITCH_TO param1=stopped terminal=false refresh=5s"
@@ -150,6 +183,9 @@ if is_running; then
         echo "---"
         echo "$DISPLAY"
         echo "Model: ${ALIAS:-?} | size=12"
+        if [ -n "$BUSY_LINE" ]; then
+            echo "$BUSY_LINE"
+        fi
         echo "Memory: ${MEM} | size=12"
         echo "CPU: ${CPU}% | size=12"
         echo "Port: ${PORT} | size=12"
@@ -157,13 +193,13 @@ if is_running; then
 
         gemma4_gray="" ; muse_gray="" ; qwen4_ja_gray=""
         case "$ALIAS" in
-            *gemma4*)       gemma4_gray="color=gray" ;;
+            gemma4_26b_a4b | *gemma4*) gemma4_gray="color=gray" ;;
             glimmer_1_5) muse_gray="color=gray" ;;
-            *qwen4*-ja-clean*) qwen4_ja_gray="color=gray" ;;
+            qwen4_35b_a3b | *qwen4*) qwen4_ja_gray="color=gray" ;;
         esac
         echo "Switch to Gemma4 26B A4B | bash=$SWITCH_TO param1=gemma4 terminal=false refresh=5s ${gemma4_gray}"
         echo "Switch to Muse Glimmer 1.5 30B | bash=$SWITCH_TO param1=muse terminal=false refresh=5s ${muse_gray}"
-        echo "Switch to Qwen4 35B JA (ja-clean) | bash=$SWITCH_TO param1=qwen4 terminal=false refresh=5s ${qwen4_ja_gray}"
+        echo "Switch to Qwen4 35B A3B | bash=$SWITCH_TO param1=qwen4 terminal=false refresh=5s ${qwen4_ja_gray}"
         echo "Stop | bash=$SWITCH_TO param1=stopped terminal=false refresh=5s"
     fi
 
@@ -180,10 +216,10 @@ elif is_transitioning; then
     # readable exactly when a listener exists: otherwise a server whose health
     # never reaches 200 would have no way out.
     all="color=gray"
-    if [ -n "${PID:-}" ]; then stop_all=""; else stop_all="color=gray"; fi
+    if [ -n "${PID:-}" ] || [ -n "${MANAGED_PID:-}" ]; then stop_all=""; else stop_all="color=gray"; fi
     echo "Start Gemma4 26B A4B | bash=$SWITCH_TO param1=gemma4 terminal=false refresh=5s $all"
     echo "Start Muse Glimmer 1.5 30B | bash=$SWITCH_TO param1=muse terminal=false refresh=5s $all"
-    echo "Start Qwen4 35B JA (ja-clean) | bash=$SWITCH_TO param1=qwen4 terminal=false refresh=5s $all"
+    echo "Start Qwen4 35B A3B | bash=$SWITCH_TO param1=qwen4 terminal=false refresh=5s $all"
     echo "Stop | bash=$SWITCH_TO param1=stopped terminal=false refresh=5s $stop_all"
 
 elif [ "$STATUS_STATE" = "failed" ]; then

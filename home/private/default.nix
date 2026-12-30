@@ -26,6 +26,7 @@
   ];
 
   imports = [
+    ../../modules/shared/agents-antigravity.nix
     ../../modules/shared/agents-pi.nix
     ../../modules/shared/extra.nix
     ../../modules/shared/gcloud.nix

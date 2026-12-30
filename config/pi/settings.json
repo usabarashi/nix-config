@@ -1,8 +1,8 @@
 {
   "$schema": "https://pi.dev/schemas/settings.schema.json",
   "enableAnalytics": false,
-  "defaultProvider": "opencode-go",
-  "defaultModel": "deepseek-v4.1-flash",
+  "defaultProvider": "local",
+  "defaultModel": "glimmer_1_5",
   "hideThinkingBlock": true,
   "defaultTools": [
     "+codemode"
@@ -16,7 +16,8 @@
     "fireworks/**"
   ],
   "modelThinkingLevels": {
-    "local/gemma4-26b-a4b-it-qat-q4_0": "off"
+    "local/gemma4_26b_a4b": "off",
+    "local/glimmer_1_5": "low"
   },
   "packages": [
     "npm:@rahularya01/pi-cursor@1.4.39",
@@ -25,10 +26,10 @@
   ],
   "compaction": {
     "modelOverrides": {
-      "local/qwen4-35b-a3b-ja-clean": {
+      "local/qwen4_35b_a3b": {
         "reserveTokens": 16384
       },
-      "local/gemma4-26b-a4b-it-qat-q4_0": {
+      "local/gemma4_26b_a4b": {
         "reserveTokens": 8192
       },
       "local/glimmer_1_5": {

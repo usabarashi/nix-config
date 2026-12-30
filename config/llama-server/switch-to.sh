@@ -3,6 +3,7 @@ set -euo pipefail
 
 LLAMA_BIN="@llamaServer@"
 PYTHON3="@python3@"
+OMLX_LAUNCHER="@omlxLauncher@"
 LOCK_FILE="$HOME/.cache/llama-server/switch-to.lock"
 
 # Hold a flock for the script lifetime; released on exit or signal.
@@ -43,13 +44,22 @@ if [ -z "${LLAMA_ARG_THREADS:-}" ]; then
     esac
 fi
 
-# Muse Glimmer's venv, selection state, and HF cache live under
-# MUSE_INFERENCE_HOME (created by setup-muse-inference.sh).
-MUSE_INFERENCE_HOME="${MUSE_INFERENCE_HOME:-$HOME/.local/share/muse-inference}"
-MUSE_INFERENCE_BIN="$MUSE_INFERENCE_HOME/venv/bin/muse-inference"
-MUSE_INFERENCE_MODEL_FILE="$MUSE_INFERENCE_HOME/hf-cache/hub/models--meta-models--Muse-Glimmer-1.5-30B-ExecuTorch/snapshots/e290bb1556dce9ffc4d90b19ee819ea3b5ad89f9/metal-int4-text/model.pte"
-MUSE_INFERENCE_MODEL_SIZE=16239454976
-MUSE_INFERENCE_VERIFIED_FILE="$MUSE_INFERENCE_HOME/model.verified"
+# oMLX venv, models, adapters, and cache live under OMLX_HOME
+# (created by setup-omlx.sh).
+OMLX_HOME="${OMLX_HOME:-$HOME/.local/share/omlx}"
+OMLX_PYTHON="$OMLX_HOME/venv/bin/python"
+OMLX_MODELS_DIR="$OMLX_HOME/models"
+OMLX_ADAPTERS_DIR="$OMLX_HOME/adapters"
+OMLX_GLIMMER_DIR="$OMLX_MODELS_DIR/glimmer_1_5"
+OMLX_GLIMMER_DRAFT_DIR="$OMLX_MODELS_DIR/dflash-glimmer-1.5-fp16"
+OMLX_GLIMMER_VERIFIED="$OMLX_HOME/glimmer_1_5.verified"
+OMLX_QWEN4_DIR="$OMLX_MODELS_DIR/qwen4_35b_a3b"
+OMLX_QWEN4_LORA_DIR="$OMLX_ADAPTERS_DIR/qwen4-multilingual-fix/peft"
+OMLX_QWEN4_VERIFIED="$OMLX_HOME/qwen4_35b_a3b.verified"
+OMLX_GEMMA4_DIR="$OMLX_MODELS_DIR/gemma4_26b_a4b"
+OMLX_GEMMA4_DRAFT_DIR="$OMLX_MODELS_DIR/assistant-gemma4-26b-a4b-qat-4bit"
+OMLX_GEMMA4_VERIFIED="$OMLX_HOME/gemma4_26b_a4b.verified"
+OMLX_BASE_DIR="$OMLX_HOME/base"
 
 rotate_log() {
     if [ -f "$LOG" ] && [ "$(stat -f%z "$LOG" 2>/dev/null || echo 0)" -gt "$MAX_LOG_SIZE" ]; then
@@ -159,7 +169,7 @@ kill_server() {
     if [ -n "$filtered" ]; then
         for pid in $filtered; do
             kind=$(pid_file_kind "$pid" || true)
-            if [ "$kind" = "muse-inference" ] && is_our_group_leader "$pid"; then
+            if { [ "$kind" = "omlx" ] || [ "$kind" = "muse-inference" ]; } && is_our_group_leader "$pid"; then
                 groups="$groups $pid"
             else
                 term_pids="$term_pids $pid"
@@ -168,7 +178,7 @@ kill_server() {
         if [ -n "$term_pids" ]; then
             kill -TERM $term_pids 2>/dev/null || true
         fi
-        # muse-inference spawns a worker in the same session; stop the whole
+        # oMLX / muse-inference run in their own session; stop the whole
         # process group so no orphaned worker survives, but only after
         # re-checking the PID/start-time/PGID identity and member commands.
         for pid in $groups; do
@@ -247,9 +257,10 @@ pid_file_kind() {
 }
 
 is_our_group_leader() {
-    local pid=$1 pgid
+    local pid=$1 pgid kind
     is_managed_pid "$pid" || return 1
-    [ "$(pid_file_kind "$pid" 2>/dev/null || true)" = "muse-inference" ] || return 1
+    kind=$(pid_file_kind "$pid" 2>/dev/null || true)
+    [ "$kind" = "omlx" ] || [ "$kind" = "muse-inference" ] || return 1
     pgid=$(ps -p "$pid" -o pgid= 2>/dev/null | tr -d ' ' || true)
     [ "$pgid" = "$pid" ]
 }
@@ -260,7 +271,7 @@ signal_process_group() {
 import os, signal, subprocess, sys
 pid = int(sys.argv[1])
 sig = getattr(signal, sys.argv[2])
-allowed = ("muse-inference", "muse_glimmer_batching_worker")
+allowed = ("omlx-serve-m2.py", "omlx", "muse-inference", "muse_glimmer_batching_worker")
 try:
     out = subprocess.check_output(["ps", "-axo", "pid=,pgid=,command="], text=True)
 except Exception:
@@ -293,7 +304,7 @@ process_group_alive() {
     "$PYTHON3" - "$1" <<'PY'
 import subprocess, sys
 pid = int(sys.argv[1])
-allowed = ("muse-inference", "muse_glimmer_batching_worker")
+allowed = ("omlx-serve-m2.py", "omlx", "muse-inference", "muse_glimmer_batching_worker")
 try:
     out = subprocess.check_output(["ps", "-axo", "pid=,pgid=,command="], text=True)
 except Exception:
@@ -345,12 +356,6 @@ stop_failed_upstream() {
     rm -f "$LLAMA_PID_FILE"
 }
 
-# satost112/Qwen4-35B-A3B-ja-clean (en0002 Q4_K_M): 36078192256 bytes,
-# sha256 044009b4ec8215215fbdedf0add576d79bc121a66c69990cc633357307e769ef
-# (locally measured, not upstream attestation).
-MODEL_DIR_JA="$HOME/.cache/llama-server/models/Qwen4-ja-clean-Q4_K_M"
-MODEL_FILE_JA="$MODEL_DIR_JA/Qwen4-35B-A3B-ja-clean_Q4_K_M.gguf"
-
 # lsof has no timeout flag, so the caller's timer bounds it.
 # Status: 0 = pid on stdout, 1 = no listener, 2 = inconclusive.
 listener_pid() {
@@ -393,6 +398,8 @@ warmup_server() {
     local body http_code curl_rc parse_rc parse_msg
     case "$alias" in
         glimmer_1_5) warmup_extra=',"chat_template_kwargs":{"reasoning_effort":"low"}' ;;
+        qwen4_35b_a3b) warmup_extra=',"chat_template_kwargs":{"enable_thinking":false}' ;;
+        gemma4_26b_a4b) warmup_extra=',"chat_template_kwargs":{"enable_thinking":false,"preserve_thinking":false}' ;;
     esac
     echo "$(date) warmup: waiting for server (pid $pid, alias $alias)..." >> "$LOG"
     # A bound port is not readiness: llama.cpp listens before it can serve a
@@ -599,43 +606,163 @@ start_model_local() {
     launch_server -m "$model_file" "$alias" "$cache_ram" "$@"
 }
 
-require_muse_inference() {
-    if [ ! -x "$MUSE_INFERENCE_BIN" ]; then
-        local hint="$HOME/.config/llama-server/setup-muse-inference.sh"
-        echo "ERROR: muse-inference is not installed: $MUSE_INFERENCE_BIN" | tee -a "$LOG" >&2
+require_omlx() {
+    local alias=$1
+    local hint="$HOME/.config/llama-server/setup-omlx.sh"
+    if [ ! -x "$OMLX_PYTHON" ]; then
+        echo "ERROR: oMLX is not installed: $OMLX_PYTHON" | tee -a "$LOG" >&2
         echo "ERROR: run $hint first" | tee -a "$LOG" >&2
         return 1
     fi
-    if ! require_file "muse-inference model" "$MUSE_INFERENCE_MODEL_FILE"; then
-        local hint="$HOME/.config/llama-server/setup-muse-inference.sh"
-        echo "ERROR: run $hint to download the model" | tee -a "$LOG" >&2
-        return 1
-    fi
-    if [ ! -f "$MUSE_INFERENCE_VERIFIED_FILE" ]; then
-        local hint="$HOME/.config/llama-server/setup-muse-inference.sh"
-        echo "ERROR: muse-inference model is not verified; run $hint" | tee -a "$LOG" >&2
-        return 1
-    fi
-    local actual_size
-    actual_size=$(/usr/bin/stat -L -f%z "$MUSE_INFERENCE_MODEL_FILE" 2>/dev/null || echo 0)
-    if [ "$actual_size" != "$MUSE_INFERENCE_MODEL_SIZE" ]; then
-        local hint="$HOME/.config/llama-server/setup-muse-inference.sh"
-        echo "ERROR: muse-inference model size mismatch ($actual_size); run $hint" | tee -a "$LOG" >&2
-        return 1
-    fi
+    case "$alias" in
+        glimmer_1_5)
+            if ! require_file "oMLX target config" "$OMLX_GLIMMER_DIR/config.json" ||
+               ! require_file "oMLX target index" "$OMLX_GLIMMER_DIR/model.safetensors.index.json" ||
+               ! require_file "oMLX draft model" "$OMLX_GLIMMER_DRAFT_DIR/model.safetensors"; then
+                echo "ERROR: run $hint muse to download the model" | tee -a "$LOG" >&2
+                return 1
+            fi
+            if [ ! -f "$OMLX_GLIMMER_VERIFIED" ]; then
+                echo "ERROR: glimmer_1_5 is not verified; run $hint muse" | tee -a "$LOG" >&2
+                return 1
+            fi
+            ;;
+        qwen4_35b_a3b)
+            if ! require_file "oMLX Qwen4 config" "$OMLX_QWEN4_DIR/config.json" ||
+               ! require_file "oMLX Qwen4 index" "$OMLX_QWEN4_DIR/model.safetensors.index.json" ||
+               ! require_file "oMLX Qwen4 LoRA config" "$OMLX_QWEN4_LORA_DIR/adapter_config.json" ||
+               ! require_file "oMLX Qwen4 LoRA weights" "$OMLX_QWEN4_LORA_DIR/adapter_model.safetensors"; then
+                echo "ERROR: run $hint qwen4 to download the model" | tee -a "$LOG" >&2
+                return 1
+            fi
+            if [ ! -f "$OMLX_QWEN4_VERIFIED" ]; then
+                echo "ERROR: qwen4_35b_a3b is not verified; run $hint qwen4" | tee -a "$LOG" >&2
+                return 1
+            fi
+            ;;
+        gemma4_26b_a4b)
+            if ! require_file "oMLX Gemma4 config" "$OMLX_GEMMA4_DIR/config.json" ||
+               ! require_file "oMLX Gemma4 index" "$OMLX_GEMMA4_DIR/model.safetensors.index.json" ||
+               ! require_file "oMLX Gemma4 assistant" "$OMLX_GEMMA4_DRAFT_DIR/model.safetensors"; then
+                echo "ERROR: run $hint gemma4 to download the model" | tee -a "$LOG" >&2
+                return 1
+            fi
+            if [ ! -f "$OMLX_GEMMA4_VERIFIED" ]; then
+                echo "ERROR: gemma4_26b_a4b is not verified; run $hint gemma4" | tee -a "$LOG" >&2
+                return 1
+            fi
+            ;;
+        *)
+            echo "ERROR: unknown oMLX model alias: $alias" | tee -a "$LOG" >&2
+            return 1
+            ;;
+    esac
 }
 
-launch_muse_inference() {
+write_omlx_config() {
+    local alias=$1
+    mkdir -p "$OMLX_BASE_DIR"
+    "$PYTHON3" - "$OMLX_BASE_DIR" "$alias" "$OMLX_GLIMMER_DRAFT_DIR" "$OMLX_QWEN4_LORA_DIR" "$OMLX_GEMMA4_DRAFT_DIR" <<'PY'
+import json, os, pathlib, sys, tempfile
+
+base_dir = pathlib.Path(sys.argv[1])
+active_alias = sys.argv[2]
+glimmer_draft_dir = sys.argv[3]
+qwen4_lora_dir = sys.argv[4]
+gemma4_draft_dir = sys.argv[5]
+
+def write_atomic(path: pathlib.Path, obj: dict) -> None:
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(obj, f, indent=2)
+            f.write("\n")
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+settings = {
+    "scheduler": {
+        "max_concurrent_requests": 1,
+        "chunked_prefill": True,
+    },
+    "memory": {
+        "prefill_memory_guard": True,
+        "memory_guard_tier": "custom",
+        "memory_guard_custom_ceiling_gb": 26.0,
+        "prefill_safe_zone_ratio": 0.78,
+        "prefill_min_chunk_tokens": 64,
+    },
+    "cache": {
+        "enabled": True,
+        "hot_cache_only": False,
+        "ssd_cache_max_size": "16GB",
+        "hot_cache_max_size": "1GB",
+        "hot_cache_write_through": False,
+    },
+}
+
+model_settings = {
+    "version": 4,
+    "models": {
+        "glimmer_1_5": {
+            "is_hidden": active_alias != "glimmer_1_5",
+            "temperature": 1.0,
+            "top_p": 0.95,
+            "top_k": 64,
+            "dflash_enabled": True,
+            "dflash_draft_model": glimmer_draft_dir,
+            "dflash_draft_quant_enabled": False,
+            "dflash_block_size": 8,
+            "dflash_verify_mode": "adaptive",
+            "dflash_draft_window_size": 512,
+            "turboquant_kv_enabled": False,
+        },
+        "dflash-glimmer-1.5-fp16": {
+            "is_hidden": True,
+        },
+        "qwen4_35b_a3b": {
+            "is_hidden": active_alias != "qwen4_35b_a3b",
+            "temperature": 0.7,
+            "top_p": 0.8,
+            "top_k": 20,
+            "presence_penalty": 0.5,
+            "qwen4_ple_ssd_offload": True,
+            "trust_remote_code": True,
+            "mtp_enabled": True,
+            "lora_adapter": qwen4_lora_dir,
+            "turboquant_kv_enabled": False,
+        },
+        "gemma4_26b_a4b": {
+            "is_hidden": active_alias != "gemma4_26b_a4b",
+            "temperature": 1.0,
+            "top_p": 0.95,
+            "top_k": 64,
+            "vlm_mtp_enabled": True,
+            "vlm_mtp_draft_model": gemma4_draft_dir,
+            "turboquant_kv_enabled": False,
+        },
+        "assistant-gemma4-26b-a4b-qat-4bit": {
+            "is_hidden": True,
+        },
+    },
+}
+
+write_atomic(base_dir / "settings.json", settings)
+write_atomic(base_dir / "model_settings.json", model_settings)
+PY
+}
+
+launch_omlx() {
     local alias=$1
     shift 1
-    mkdir -p "$(dirname "$LOG")" "$MUSE_INFERENCE_HOME/home/.cache" "$MUSE_INFERENCE_HOME/home/.local/share"
+    mkdir -p "$(dirname "$LOG")" "$OMLX_BASE_DIR"
     rotate_log
     nohup env \
-        HOME="$MUSE_INFERENCE_HOME/home" \
-        XDG_CACHE_HOME="$MUSE_INFERENCE_HOME/home/.cache" \
-        XDG_DATA_HOME="$MUSE_INFERENCE_HOME/home/.local/share" \
-        HF_HOME="$MUSE_INFERENCE_HOME/hf-cache" \
-        HF_HUB_CACHE="$MUSE_INFERENCE_HOME/hf-cache/hub" \
         HF_HUB_OFFLINE=1 \
         HF_HUB_DISABLE_TELEMETRY=1 \
         PYTHONNOUSERSITE=1 \
@@ -645,77 +772,57 @@ import os, sys
 try:
     os.setsid()
 except OSError as exc:
-    print(f"muse-inference: setsid failed: {exc}", file=sys.stderr)
+    print(f"omlx: setsid failed: {exc}", file=sys.stderr)
     sys.exit(1)
 os.execv(sys.argv[1], sys.argv[1:])
-' "$MUSE_INFERENCE_BIN" serve \
+' "$OMLX_PYTHON" "$OMLX_LAUNCHER" serve \
+        --model-dir "$OMLX_MODELS_DIR" \
+        --base-path "$OMLX_BASE_DIR" \
         --host 127.0.0.1 \
         --port "$PORT" \
-        --concurrency 1 \
-        --context 65536 \
-        --prefix-cache-entries 2 \
-        --prefix-checkpoint-prompt-end initial \
-        --kv-storage q4_gs32_zpf16 \
-        --dflash \
-        --dflash-n-draft 15 \
+        --headless \
+        --no-hf-cache \
+        --max-concurrent-requests 1 \
+        --log-level info \
         "$@" \
         >> "$LOG" 2>&1 3>&- &
-    local muse_pid=$!
-    if ! write_pid_file "$LLAMA_PID_FILE" "$muse_pid" "muse-inference"; then
-        stop_failed_upstream "$muse_pid" "${PID_START_TIME:-}"
+    local omlx_pid=$!
+    if ! write_pid_file "$LLAMA_PID_FILE" "$omlx_pid" "omlx"; then
+        stop_failed_upstream "$omlx_pid" "${PID_START_TIME:-}"
         write_status failed "$alias" "" startup-failed "failed to record server PID"
         return 1
     fi
-    write_status starting "$alias" "$muse_pid" "" ""
-    SERVER_PID=$muse_pid
+    write_status starting "$alias" "$omlx_pid" "" ""
+    SERVER_PID=$omlx_pid
 }
 
-start_muse_inference() {
+start_omlx() {
     local alias=$1
     shift 1
-    require_muse_inference || return 1
+    require_omlx "$alias" || return 1
     kill_server
     if ports_in_use; then
         echo "ERROR: port $PORT is still in use" >> "$LOG"
         write_status failed "$alias" "" startup-failed "port $PORT is still in use"
         return 1
     fi
-    launch_muse_inference "$alias" "$@"
+    write_omlx_config "$alias" || return 1
+    launch_omlx "$alias" "$@"
 }
 
 first_param=${1:-}
 first_param=${first_param#param1=}
 case "${first_param:-qwen4}" in
     qwen4)
-        # The 20B per-layer token table would otherwise take a Metal buffer.
-        UBATCH=512
-        start_model_local \
-            "$MODEL_FILE_JA" \
-            "qwen4-35b-a3b-ja-clean" \
-            4096 \
-            -c 131072 \
-            -ot 'per_layer_token_embd\.weight=CPU' \
-            --temp 0.7 --top-p 0.8 --top-k 20 --presence-penalty 1.5 \
-            --chat-template-kwargs '{"enable_thinking":false}' \
-            --no-mmproj
-        warmup_server "qwen4-35b-a3b-ja-clean" "$SERVER_PID"
+        start_omlx "qwen4_35b_a3b"
+        warmup_server "qwen4_35b_a3b" "$SERVER_PID"
         ;;
     gemma4)
-        # --hf-file: the repo's single model file has no :quant tag.
-        # mlock keeps the mmap'd weights resident under memory pressure.
-        start_model \
-            "google/gemma-4-26B-A4B-it-qat-q4_0-gguf" \
-            "gemma4-26b-a4b-it-qat-q4_0" \
-            0 \
-            --hf-file gemma-4-26B_q4_0-it.gguf \
-            -c 262144 \
-            -lm mmap+mlock \
-            --temp 1.0 --top-p 0.95 --top-k 64 \
-            --reasoning off
-        warmup_server "gemma4-26b-a4b-it-qat-q4_0" "$SERVER_PID"
+        start_omlx "gemma4_26b_a4b"
+        warmup_server "gemma4_26b_a4b" "$SERVER_PID"
         ;;
     muse | muse-glimmer)
-        start_muse_inference "glimmer_1_5"
+        start_omlx "glimmer_1_5"
         warmup_server "glimmer_1_5" "$SERVER_PID"
         ;;
     stopped)
