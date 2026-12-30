@@ -4,6 +4,7 @@ set -euo pipefail
 UV="@uv@"
 PYTHON313="@python313@"
 LOCK_FILE="$HOME/.cache/llama-server/switch-to.lock"
+LLAMA_PID_FILE="$HOME/.cache/llama-server/llama-server.pid"
 
 # Serialize setup with switch-to.sh (same flock file), so setup cannot race a
 # model start and two setup runs cannot modify the venv concurrently.
@@ -110,8 +111,26 @@ if [ -x "$VENV/bin/python" ] && [ -x "$VENV/bin/omlx" ]; then
         'import importlib.metadata as m; print(m.version("omlx"))' \
         2>/dev/null || true)
 fi
+# Check switch-to.sh's PID file with UTC lstart because oMLX calls
+# setproctitle("omlx-server") and stops matching the venv path in pgrep -f.
+omlx_pid_running() {
+    local pid expected kind actual
+    [ -r "$LLAMA_PID_FILE" ] || return 1
+    pid=$(head -1 "$LLAMA_PID_FILE" 2>/dev/null || true)
+    expected=$(sed -n '2p' "$LLAMA_PID_FILE" 2>/dev/null || true)
+    kind=$(sed -n '3p' "$LLAMA_PID_FILE" 2>/dev/null || true)
+    [ "$kind" = "omlx" ] || return 1
+    case "$pid" in
+        '' | 0* | *[!0-9]*) return 1 ;;
+    esac
+    [ -n "$expected" ] || return 1
+    kill -0 "$pid" 2>/dev/null || return 1
+    actual=$(LC_ALL=C TZ=UTC ps -p "$pid" -o lstart= 2>/dev/null | sed 's/^ *//' || true)
+    [ "$actual" = "$expected" ]
+}
+
 if [ "$installed_version" != "$OMLX_VERSION" ]; then
-    if pgrep -f "$VENV/bin/" >/dev/null 2>&1; then
+    if omlx_pid_running || pgrep -f "$VENV/bin/" >/dev/null 2>&1; then
         echo "ERROR: omlx is running from $VENV; stop it before reinstalling" >&2
         exit 1
     fi
