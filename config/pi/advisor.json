@@ -1,11 +1,13 @@
 {
-  "advisor": "openai/gpt-6.3-astra",
+  "advisor": "google/gemini-4-neon",
   "advisorJevFilterEnabled": true,
   "advisorJevClassifier": "typesafe/jev-latest",
   "advisorJevTurnGateEveryTurns": 4,
   "advisorJevTurnGateNoulThreshold": 0.8,
   "advisorRedactSecrets": true,
-  "executor": "fireworks/accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast",
   "advisorJevTransport": "typesafe",
-  "advisorOutcomeLogging": false
+  "advisorOutcomeLogging": false,
+  "advisorGitContext": "full",
+  "advisorTrackedFileContent": true,
+  "advisorUntrackedContent": true
 }

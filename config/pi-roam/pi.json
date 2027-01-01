@@ -4,8 +4,8 @@
     "pi.sessions.defaults": {
       "value": {
         "model": {
-          "provider": { "thing": "pi.providers.compatible:local" },
-          "model": "glimmer_1_5",
+          "provider": "01a2b432-757d-71ba-9559-3152beb5d8ca",
+          "model": "deepseek-v4.1-flash",
           "thinking": "medium"
         }
       }

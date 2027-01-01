@@ -10,9 +10,9 @@
 #     a free-tier-only, sandbox-immutable auth.json provisioned outside.
 #
 # Node.js (with npm) is added to the cloud-restricted sandbox PATH here -- inside
-# the wrapper only -- so Pi's package installer can fetch provider extensions
-# such as @rahularya01/pi-cursor. It is deliberately NOT a nix-config-wide
-# package, and is not exposed in free-tier sessions (which install no packages).
+# the wrapper only -- so Pi's package installer can fetch provider extensions.
+# It is deliberately NOT a nix-config-wide package, and is not exposed in
+# free-tier sessions (which install no packages).
 #
 {
   _1password-cli,
