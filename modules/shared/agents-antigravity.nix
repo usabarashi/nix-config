@@ -16,7 +16,7 @@ in
   imports = [ ./agents-common.nix ];
 
   home.packages = [
-    pkgs.customPackages.antigravity-cli-bin
+    pkgs.customPackages.antigravity-cli
   ];
 
   # Antigravity CLI (agy) owns ~/.gemini/antigravity-cli/settings.json: it
