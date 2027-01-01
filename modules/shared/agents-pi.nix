@@ -54,16 +54,10 @@ in
   #
   # Provider credentials are NOT managed here: OpenCode Go authenticates with
   # /login opencode-go (or OPENCODE_API_KEY in the environment), ChatGPT Plus
-  # with /login openai -> "Sign in with ChatGPT", and Cursor via the
-  # @rahularya01/pi-cursor extension with /login cursor (it can also reuse an
-  # existing Cursor app/CLI login). Credentials live in agent-owned state
-  # (auth.json / Cursor Keychain). Use `pi --no-sandbox` for the one-time
-  # browser logins. Fireworks uses Pi's built-in `fireworks` provider:
-  # either `/login fireworks` (stores the fw_ key in auth.json) or export
-  # FIREWORKS_API_KEY in the environment. models.json only declares what Pi
-  # does not ship in its catalog:
-  # the local endpoint (local) and Fireworks Nexus Auto
-  # (`auto` under the built-in fireworks provider, for Nexus accounts).
+  # with /login openai -> "Sign in with ChatGPT". Credentials live in
+  # agent-owned state (auth.json). Use `pi --no-sandbox` for the one-time
+  # browser logins. models.json only declares what Pi does not ship in its
+  # catalog: the local endpoint (local).
   home.file = {
     ".pi/agent/settings.json" = {
       source = config.lib.file.mkOutOfStoreSymlink "${repoPath}/config/pi/settings.json";
@@ -77,8 +71,8 @@ in
       source = config.lib.file.mkOutOfStoreSymlink "${repoPath}/config/pi/models.json";
       force = true;
     };
-    # pi-advisor-flow (Claude-Code-advisor equivalent): executor = Fireworks
-    # DeepSeek V4.1 Flash, advisor = GPT-6.3 Astra.
+    # pi-advisor-flow (Claude-Code-advisor equivalent): executor = current
+    # session model, advisor = Gemini 4 Neon (Google AI Studio).
     ".pi/agent/advisor.json" = {
       source = config.lib.file.mkOutOfStoreSymlink "${repoPath}/config/pi/advisor.json";
       force = true;
