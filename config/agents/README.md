@@ -1,15 +1,14 @@
 # Agent sandbox profiles
 
 Seatbelt (`sandbox-exec`) profiles for agent runtimes. Selected by the
-`claude` and `pi` wrappers via `--seatbelt <name>` (both default to
-`cloud-restricted`).
+agent wrappers via `--seatbelt <name>.sb` (both default to `cloud-restricted.sb`).
 
 ## Profiles
 
 | Profile | Network | Filesystem | Use case |
 |---------|---------|------------|----------|
-| `cloud-restricted.sb` | Remote TCP 443 + TCP 4318 (OTel collector) + DNS TCP/UDP 53 + loopback TCP (all ports) + Nix and voicevox daemon UNIX sockets | Project + Claude/Pi state/cache read-write; OS/Nix runtime, `/nix/store`, and gcloud ADC read-only; everything else denied | Default for claude and pi (paid cloud models: Claude, OpenCode Go, Fireworks, ChatGPT, Vertex AI, Cursor, local llama.cpp) |
-| `free-tier.sb` | Remote TCP 443 + TCP 4318 (OTel collector) + loopback TCP (all ports) | Project + a dedicated free-tier runtime read-write; immutable free-tier `auth.json` (read-only); NO Keychain, `~/.config/gh`, `~/.gitconfig`, paid auth | Pi free-tier cloud providers (Google/Groq/OpenRouter no-cost) |
+| `cloud-restricted.sb` | Remote TCP 443 + TCP 4318 (OTel collector) + DNS TCP/UDP 53 + loopback TCP (all ports) + Nix and voicevox daemon UNIX sockets | Project + agent state/cache read-write; OS/Nix runtime, `/nix/store`, and gcloud ADC read-only; everything else denied | Default for the wrapper commands (paid cloud and local models) |
+| `free-tier.sb` | Remote TCP 443 + TCP 4318 (OTel collector) + loopback TCP (all ports) | Project + a dedicated free-tier runtime read-write; immutable free-tier `auth.json` (read-only); NO Keychain, `~/.config/gh`, `~/.gitconfig`, paid auth | Free-tier cloud providers |
 
 `strict-closed.sb` and the unrestricted `permissive-open.sb` have both been
 removed; there is no network-zero or fully-open profile. For sensitive work use
@@ -30,11 +29,11 @@ Deny-default profile:
   tradeoffs"). Everything else (home directory, `~/.ssh`, …) is denied.
 - **Network**: outbound remote TCP port 443, TCP port 4318, and DNS TCP/UDP
   port 53, plus unrestricted loopback TCP (`localhost:*`) so local MCP servers
-  (Chrome DevTools, Slack, the local llama.cpp provider) can reach their HTTP
-  peers. Port 4318 is the HomeLab OpenTelemetry collector (Pi usage metrics,
-  plain HTTP). Seatbelt cannot filter by host, only by `*` or `localhost`, so
-  the grant is any remote host on that port. This profile is shared with
-  `claude`, which receives the same allowance.
+  (Chrome DevTools, Slack, local model servers) can reach their HTTP
+  peers. Port 4318 is the HomeLab OpenTelemetry collector (usage metrics, plain
+  HTTP). Seatbelt cannot filter by host, only by `*` or `localhost`, so the
+  grant is any remote host on that port. This profile is shared by the
+  wrappers, which receive the same allowance.
   Loopback **inbound**
   is also granted
   (`network-bind` + `network-inbound` on `localhost`; seatbelt host filters
@@ -96,11 +95,10 @@ Deny-default profile:
     before `sandbox-exec`, and requires the host `op` CLI to be signed in (the
     same setup the direnv README assumes).
   - `/usr/bin/security` is **exec-allowed**, unlike the rest of this list.
-    claude-code-bin spawns it unconditionally at startup regardless of auth
-    method — confirmed by launching it with a dummy `ANTHROPIC_API_KEY` and
-    with a dummy `CLAUDE_CODE_OAUTH_TOKEN`, both hitting the identical
-    `EPERM posix_spawn 'security'` crash — so denying it makes `claude`
-    unusable under this profile. This means the model can run `security`
+    the CLI binary spawns it unconditionally at startup regardless of auth
+    method — confirmed with multiple authentication methods, all
+    producing the same `EPERM posix_spawn 'security'` error — so denying it
+    makes that wrapper unusable under this profile. This means the model can run `security`
     directly (list/dump Keychain items subject to each item's own ACL), which
     is a real widening of what a compromised/prompt-injected model can reach;
     see "Accepted tradeoffs".
@@ -170,40 +168,41 @@ unauthenticated with a warning on stderr. Side-effect-free invocations
 
 ### Accepted tradeoffs
 
-- **The clipboard is readable, for in-TUI copy and `pbcopy`.** Pi's copy path
-  is a native NSPasteboard module with a `pbcopy` fallback, and both need the
+- **The clipboard is readable, for in-TUI copy and `pbcopy`.** The wrapper's copy
+  path is a native NSPasteboard module with a `pbcopy` fallback, and both need the
   pasteboard Mach service (`com.apple.pasteboard.1`); without it copy fails and
   `pbcopy` exits non-zero. The Mach lookup does not distinguish reads from
   writes, so the grant also lets the model read and replace the clipboard
   (`pbpaste`, native getText, image paste) — including a password or token
   copied during the session — and send it over the permitted HTTPS/DNS egress.
-  OSC 52 is not a verified workaround for this setup: Pi only emits it when
+  OSC 52 is not a verified workaround for this setup: the wrapper only emits it when
   `PI_CLIPBOARD_OSC52=1` (or SSH), and the VS Code integrated terminal the
   wrapper is normally run from may not support it (untested). This is a shared
-  profile, so claude sessions gain the same access; `free-tier.sb` keeps the
+  profile, so all wrapper sessions gain the same access; `free-tier.sb` keeps the
   pasteboard denied. Accepted for convenience; a write-only host-side
   clipboard bridge would be the way to keep reads denied.
-- **`/usr/bin/security` is exec-allowed, for Claude Code.** claude-code-bin
-  spawns `security` unconditionally during startup — confirmed independent of
-  auth method (dummy `ANTHROPIC_API_KEY` and dummy `CLAUDE_CODE_OAUTH_TOKEN`
-  both crash identically with `EPERM posix_spawn 'security'` under the
-  previous deny rule), so denying it makes `claude` unusable under this
+- **`/usr/bin/security` is exec-allowed for the wrapper that requires it.**
+  The CLI binary spawns `security` unconditionally during startup — confirmed
+  with multiple authentication methods, all producing the same
+  `EPERM posix_spawn 'security'` error under the previous deny rule, so
+  denying it makes that wrapper unusable under this
   profile. Allowing it means the model can run `security` directly inside the
   sandbox (subject to each Keychain item's own ACL), which is a real widening
   versus the previous "no direct Keychain binary access" design. This is a
-  shared profile (`cloud-restricted.sb` is also the pi default), so the
-  allowance is not scoped to Claude Code sessions only. Accepted to keep
-  `claude` launchable; revisit if a narrower mechanism (e.g. a Claude-specific
-  profile, or upstream env-var support that avoids the `security` spawn)
-  becomes available.
-- **Gcloud ADC is readable, for Pi's Vertex AI provider.** The profile grants
-  read access to `~/.config/gcloud` so Pi can use Application Default
+  shared profile (`cloud-restricted.sb` is also the default for the other wrapper), so
+  the allowance is not scoped to one wrapper only. Accepted to keep that wrapper
+  launchable; revisit if a narrower mechanism (e.g. a wrapper-specific profile,
+  or upstream env-var support that avoids the `security` spawn) becomes available.
+- **Gcloud ADC is readable for cloud providers that use Application Default Credentials.** The profile grants
+  read access to `~/.config/gcloud` so the runtime can use Application Default
   Credentials; the credential is provisioned outside the sandbox
   (`gcloud auth application-default login`) and the agent never writes it.
-  Like `/usr/bin/security`, this is a shared-profile allowance, so claude
+  Like `/usr/bin/security`, this is a shared-profile allowance, so all wrapper
   sessions can read the same directory, including the user refresh token.
-  Use `GOOGLE_CLOUD_API_KEY` instead (no file read), or a Pi-specific profile,
-  if the ADC should not be exposed to claude sessions.
+  Using an environment API key avoids requiring ADC for authentication, but
+  does not revoke the shared profile's filesystem grant. Use a
+  wrapper-specific profile without that grant if existing ADC credentials must
+  not be readable by other sessions.
 - **Environment variables are visible to the model.** The wrapper preserves
   the calling environment, and with `permission.bash = "allow"` the model's
   shell commands inherit it. Secrets such as `LIBRARY_API_KEY` and
@@ -212,7 +211,7 @@ unauthenticated with a warning on stderr. Side-effect-free invocations
   friction-free Auto mode. Do not add secrets to the environment if that is
   unacceptable.
 - **Any localhost TCP service is reachable.** Loopback TCP is open on all
-  ports so that VoiceVox, Chrome DevTools, and the local llama.cpp provider
+  ports so that VoiceVox, Chrome DevTools, and local model servers
   work, which means any password-less service listening locally can also be
   contacted by the model or MCP subprocesses. Acceptable because none of these
   local peers typically hold remote credentials; document any service that
@@ -258,7 +257,7 @@ gain of an in-session edit → build → verify loop.
 
 **Controls provided, and their limits:**
 
-- **`nix` guard shim** (`~/.pi/agent/bin/nix`, `~/.claude/bin/nix`): a
+- **`nix` guard shim** (installed in the wrapper agent directory): a
   PATH-first shim (the first `nix` on the agent PATH) that validates normal
   `nix` invocations. This is **friction,
   not a security boundary** — the same qualification as `git-agent-guard`.
@@ -343,22 +342,24 @@ gain of an in-session edit → build → verify loop.
 `free-tier.sb` deliberately has **no** Nix access: no daemon socket, no shim,
 no `/etc/nix` grant. Low-trust providers get no store/daemon authority at all.
 
-## Claude Code (unified profile)
+## Wrapper profile (unified)
 
-`claude-code.sb` has been removed; the `claude` wrapper now defaults to
-`cloud-restricted.sb`, the profile the pi wrapper shares. The wrapper maps
-Claude's paths onto the profile parameters so behavior is preserved:
+The former wrapper-specific sandbox profile has been removed; both agent
+wrappers now default to `cloud-restricted.sb`. Each wrapper maps its state
+paths onto the profile parameters so behavior is preserved:
 
-- `~/.claude` → `AGENT_CONFIG_DIR` (read) and `AGENT_STATE_DIR` /
-  `AGENT_AUX_STATE_DIR` (write): settings, skills, commands, agents, scripts
-  and the installed seatbelt copies stay accessible. The wrapper realpaths the
-  repo-backed symlinks (`settings.json`, `CLAUDE.md`, `commands/`, `skills/`,
-  `agents/`, `scripts/`) and grants each resolved target read access, because
-  Seatbelt matches the resolved path when Claude runs outside this repo.
-- `~/.cache/claude` → `AGENT_CACHE_DIR` (read/write).
-- `~/.claude.json` → `AGENT_CLAUDE_JSON` (read/write; Claude's global state /
-  MCP wiring such as Serena). The pi wrapper passes an inert path inside its
-  own state dir, so this grant does not widen Pi sessions.
+- The wrapper config directory → `AGENT_CONFIG_DIR` (read) and state
+  directories (write): settings, skills, commands, agents, scripts and the
+  installed seatbelt copies stay accessible. The wrapper realpaths the
+  repo-backed symlinks (`settings.json`, instruction files, `commands/`,
+  `skills/`, `agents/`, `scripts/`) and grants each resolved target read
+  access, because Seatbelt matches the resolved path when the wrapper runs
+  outside this repo.
+- The wrapper cache directory → `AGENT_CACHE_DIR` (read/write).
+- The wrapper global-state file → its dedicated global-state variable
+  (read/write; CLI global state and MCP wiring). The other wrapper passes an
+  inert path inside its own state dir, so this grant does not widen its
+  sessions.
 - Scratch/temp is redirected to the wrapper's private per-invocation temp dir
   (`AGENT_TMP_DIR`, removed on exit).
 
@@ -367,57 +368,56 @@ from 1Password into the ephemeral `GH_CONFIG_DIR` (fail-closed, same env
 overrides), and inherited GitHub token environment variables are scrubbed. The
 `deny-check.sh` PreToolUse hook is a defense-in-depth string matcher for
 ordinary agent mistakes, not a shell parser or security boundary; Seatbelt,
-the PATH shims, and Claude Code's own permission checks are the enforcement
+the PATH shims, and the CLI's own permission checks are the enforcement
 layers. The
 1Password CLI is exec-denied here as well. `/usr/bin/security` is NOT
-exec-denied — `claude` (claude-code-bin) requires it to launch at all,
+exec-denied — the wrapper binary requires it to launch at all,
 unconditionally and regardless of auth method (see "Accepted tradeoffs" under
-`cloud-restricted.sb`); this is a property of the shared profile, so Pi
-sessions get the same allowance even though only Claude Code needs it.
+`cloud-restricted.sb`); this is a property of the shared profile, so all
+sessions get the same allowance even though only one wrapper needs it.
 
-## Pi
+## Sandboxed runtime wrapper
 
-The `pi` wrapper (`packages/pi-sandboxed`) also defaults to
-`cloud-restricted.sb`. Differences from the claude wrapper:
+The sandboxed runtime wrapper also defaults to `cloud-restricted.sb`.
+Differences from the other wrapper:
 
-- Pi's config files (`settings.json`, `mcp.json`, `models.json`) and the
-  `skills/`, `prompts/`, `extensions/` directories are out-of-store symlinks
-  into this repo; the wrapper realpaths each managed input before launching,
-  because Seatbelt matches the RESOLVED path (a `subpath` grant does not follow
-  a symlink out of the granted tree). The repo-backed config is read-only
-  through the config-dir grant, while Pi's runtime state under `~/.pi/agent`
-  (`auth.json`, sessions, installed packages, logs) and `~/.cache/pi` are
-  read+write. When `TARGET_DIR` contains this repository (the common case when
-  working on nix-config itself), the `TARGET_DIR` write grant also covers the
-  repo-backed config files, so an agent editing this repo can modify the
-  harness configuration; the read-only guarantee applies to projects outside
-  this checkout. Vertex AI uses the shared gcloud ADC grant
-  (`~/.config/gcloud`, read-only; see "Accepted tradeoffs").
-- **Node.js/npm is confined to the wrapper's PATH** (`packages/pi-sandboxed`
-  adds `pkgs.nodejs_22`), so Pi's package installer can fetch provider
-  extensions (e.g. `@rahularya01/pi-cursor`) without adding Node to
-  nix-config-wide packages. The sandbox cannot read `~/.npmrc`, so the wrapper
-  pins the Takumi Guard registry and a writable npm cache through
-  `npm_config_registry` / `npm_config_cache`.
-- `AGENT_CLAUDE_JSON` is passed an inert path inside Pi's state dir.
-- GitHub access uses the same dedicated read-only agent PAT as claude: the
-  wrapper provisions it from 1Password into the ephemeral `GH_CONFIG_DIR`
+- The wrapper config files (`settings.json`, `mcp.json`, `models.json`) and
+  the `skills/`, `prompts/`, `extensions/` directories are out-of-store
+  symlinks into this repo; the wrapper realpaths each managed input before
+  launching, because Seatbelt matches the RESOLVED path (a `subpath` grant does
+  not follow a symlink out of the granted tree). The repo-backed config is
+  read-only through the config-dir grant, while the wrapper runtime state
+  (`auth.json`, sessions, installed packages, logs) and cache are read+write.
+  When `TARGET_DIR` contains this repository (the common case when working on
+  nix-config itself), the `TARGET_DIR` write grant also covers the repo-backed
+  config files, so an agent editing this repo can modify the harness
+  configuration; the read-only guarantee applies to projects outside this
+  checkout. Cloud providers that use Application Default Credentials rely on
+  the shared gcloud ADC grant (`~/.config/gcloud`, read-only; see "Accepted
+  tradeoffs").
+- **Node.js/npm is confined to the wrapper's PATH** (the wrapper adds
+  `pkgs.nodejs_22`), so the package installer can fetch provider extensions
+  without adding Node to nix-config-wide packages. The sandbox cannot read
+  `~/.npmrc`, so the wrapper pins the Takumi Guard registry and a writable npm
+  cache through `npm_config_registry` / `npm_config_cache`.
+- The global-state variable is passed an inert path inside the wrapper state
+  dir.
+- GitHub access uses the same dedicated read-only agent PAT as the other
+  wrapper: it is provisioned from 1Password into the ephemeral `GH_CONFIG_DIR`
   (fail-closed; set `AGENT_GH_ALLOW_UNAUTHENTICATED=1` to opt out), `gh` is on
   the sandbox PATH, inherited GitHub token environment variables are scrubbed,
-  and command-scope git config binds `github.com` to the staged PAT. `pi
-  --no-sandbox` runs the bare binary for one-time browser logins (`/login`,
-  Cursor).
-- `pi --seatbelt free-tier.sb` uses the low-trust free-tier profile: an
-  isolated runtime root under `~/.local/share/pi-free`, an independent minimal
-  config (free-tier providers plus the chrome-devtools MCP only), an `env -i`
-  allowlist, and a sandbox-immutable `auth.json` that must be provisioned
-  outside the sandbox. Node/npm is not exposed in free-tier sessions.
+  and command-scope git config binds `github.com` to the staged PAT.
+  `--no-sandbox` runs the bare binary for one-time browser logins (`/login`).
+- `--seatbelt free-tier.sb` uses the low-trust free-tier profile: an isolated
+  runtime root, an independent minimal config (free-tier providers plus the
+  chrome-devtools MCP only), an `env -i` allowlist, and a sandbox-immutable
+  `auth.json` that must be provisioned outside the sandbox. Node/npm is not
+  exposed in free-tier sessions.
 
 ## free-tier.sb
 
-Dedicated profile for `pi --seatbelt free-tier.sb` sessions against
-**free-tier cloud providers** (Google/Gemini free tier, Groq no-cost,
-OpenRouter no-cost models), which are treated as **low-trust**: they may retain
+Dedicated profile for `--seatbelt free-tier.sb` sessions against
+**free-tier cloud providers**, which are treated as **low-trust**: they may retain
 or train on data. The design goal is to hand such models **no secrets and no
 identity beyond what the session itself needs**.
 
@@ -430,13 +430,13 @@ Deny-default, modeled on `cloud-restricted.sb` with the following differences:
   absent. Security.framework *code* stays readable (it is not a credential
   store); `trustd` and SystemConfiguration services are kept for HTTPS.
 - **No `~/.config/gh/*`, no `~/.gitconfig`.**
-- **No paid auth / isolated runtime.** The wrapper redirects Pi's runtime into
-  a **dedicated free-tier root** (`~/.local/share/pi-free`), populated at each
-  launch from an independent minimal config stored as immutable Nix-store
-  content: `enabledModels` limited to the free-tier providers, and only the
-  `chrome-devtools` MCP. The copied `settings.json` / `mcp.json` live inside
-  the writable runtime root and are refreshed from the Nix store on the next
-  launch; `settings.json` stays writable for Pi's runtime metadata, while
+- **No paid auth / isolated runtime.** The wrapper redirects the runtime into
+  a **dedicated free-tier root**, populated at each launch from an independent
+  minimal config stored as immutable Nix-store content: `enabledModels`
+  limited to the free-tier providers, and only the `chrome-devtools` MCP. The
+  copied `settings.json` / `mcp.json` live inside the writable runtime root and
+  are refreshed from the Nix store on the next launch; `settings.json` stays
+  writable for runtime metadata, while
   `mcp.json` is denied write during the session (it defines launchable
   external processes). The credentials file (`agent/auth.json`) is
   provisioned **outside the sandbox** with only free-tier static API keys and
@@ -448,13 +448,13 @@ Deny-default, modeled on `cloud-restricted.sb` with the following differences:
   no gh).
 - **Environment scrubbing**: the wrapper rebuilds the environment with
   `env -i` from an explicit allowlist (PATH, HOME, TERM, USER, LOGNAME, SHELL,
-  TMPDIR/TMP/TEMP, SSL_CERT_FILE, `PI_CODING_AGENT_DIR`, and the `XDG_*` roots).
+  TMPDIR/TMP/TEMP, SSL_CERT_FILE, the agent-dir environment variable, and the
+  `XDG_*` roots).
   `SLACK_USER_TOKEN`, `LIBRARY_API_KEY`, `SSH_AUTH_SOCK`, and provider keys
   from the caller are dropped.
 - **TARGET_DIR guard**: refuses to run from `$HOME`, an ancestor of `$HOME`, or
-  any protected root (`~/.config`, `~/.local`, `~/.ssh`, `~/.pi`, `~/.codex`
-  — leftover Codex state, kept protected until that tree is cleaned up —
-  `~/.claude`, `~/.cursor`, the dedicated free-tier root).
+  any protected root (configuration, local data, SSH, vendor tool state
+  directories, and the dedicated free-tier root).
 - **No mandatory model selector**: unlike a versioned per-provider allowlist,
   confinement rests on the minimal
   `enabledModels` and on `auth.json` holding only free-tier keys — the paid
